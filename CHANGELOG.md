@@ -7,6 +7,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-25
+
 ### Fixed
 
 - Split the custom editor registration into disjoint YAML, YML, JSON and JSONC entries so each
