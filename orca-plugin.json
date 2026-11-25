@@ -51,47 +51,84 @@
         "icon": "icons/api-spec.png",
         "extensions": [
           ".openapi.yaml",
-          ".openapi.yml",
-          ".openapi.json",
           ".swagger.yaml",
-          ".swagger.yml",
-          ".swagger.json",
           ".oas.yaml",
-          ".oas.yml",
-          ".oas.json",
           ".oas3.yaml",
-          ".oas3.yml",
-          ".oas3.json",
           ".asyncapi.yaml",
-          ".asyncapi.yml",
-          ".asyncapi.json",
           ".arazzo.yaml",
-          ".arazzo.yml",
-          ".arazzo.json",
           ".overlay.yaml",
-          ".overlay.yml",
-          ".overlay.json",
-          ".yaml",
-          ".yml",
-          ".json",
-          ".jsonc"
+          ".yaml"
         ],
         "filenames": [
           "openapi.yaml",
-          "openapi.yml",
-          "openapi.json",
           "swagger.yaml",
-          "swagger.yml",
-          "swagger.json",
           "asyncapi.yaml",
+          "arazzo.yaml"
+        ],
+        "entry": "src/editor.ts",
+        "priority": "default",
+        "contentKind": "text",
+        "frame": "isolated"
+      },
+      {
+        "id": "api-spec-yml",
+        "title": "API Spec Viewer",
+        "icon": "icons/api-spec.png",
+        "extensions": [
+          ".openapi.yml",
+          ".swagger.yml",
+          ".oas.yml",
+          ".oas3.yml",
+          ".asyncapi.yml",
+          ".arazzo.yml",
+          ".overlay.yml",
+          ".yml"
+        ],
+        "filenames": [
+          "openapi.yml",
+          "swagger.yml",
           "asyncapi.yml",
+          "arazzo.yml"
+        ],
+        "entry": "src/editor.ts",
+        "priority": "default",
+        "contentKind": "text",
+        "frame": "isolated"
+      },
+      {
+        "id": "api-spec-json",
+        "title": "API Spec Viewer",
+        "icon": "icons/api-spec.png",
+        "extensions": [
+          ".openapi.json",
+          ".swagger.json",
+          ".oas.json",
+          ".oas3.json",
+          ".asyncapi.json",
+          ".arazzo.json",
+          ".overlay.json",
+          ".json"
+        ],
+        "filenames": [
+          "openapi.json",
+          "swagger.json",
           "asyncapi.json",
-          "arazzo.yaml",
-          "arazzo.yml",
           "arazzo.json"
         ],
         "entry": "src/editor.ts",
         "priority": "default",
+        "contentKind": "text",
+        "frame": "isolated"
+      },
+      {
+        "id": "api-spec-jsonc",
+        "title": "API Spec Viewer",
+        "icon": "icons/api-spec.png",
+        "extensions": [
+          ".jsonc"
+        ],
+        "entry": "src/editor.ts",
+        "priority": "option",
         "contentKind": "text",
         "frame": "isolated"
       }
