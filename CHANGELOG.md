@@ -7,6 +7,14 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-25
+
+### Fixed
+
+- Split the custom editor registration into disjoint YAML, YML, JSON and JSONC entries so each
+  generated catalog contribution summary stays within Orca's 160-character `detail` limit and the
+  plugin appears in Orca's Plugin Store and on `orca.dev/plugins`.
+
 ## [0.1.1] - 2026-11-16
 
 ### Fixed
