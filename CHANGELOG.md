@@ -7,6 +7,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-04
+
 ### Changed
 
 - Narrowed the default-open suffix/filename patterns to `openapi`, `swagger` and `asyncapi` across
