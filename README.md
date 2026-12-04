@@ -14,9 +14,9 @@ API Spec Viewer is independent; it is not affiliated with the OpenAPI Initiative
 
 | File                                                                                          | What happens                                    |
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `openapi`, `swagger`, `asyncapi`, `arazzo` + `.yaml`/`.yml`/`.json` (exact names)             | Opens in **API Spec Viewer** by default          |
-| `*.openapi.*`, `*.swagger.*`, `*.oas.*`, `*.oas3.*`, `*.asyncapi.*`, `*.arazzo.*`, `*.overlay.*` with `.yaml`/`.yml`/`.json` | Opens in **API Spec Viewer** by default |
-| Any other `.yaml`, `.yml`, `.json`, `.jsonc`                                                  | Opens in Orca's text editor; **API Spec Viewer** is one click away in the view toggle beside Source |
+| `openapi`, `swagger`, `asyncapi` + `.yaml`/`.yml`/`.json` (exact names)                       | Opens in **API Spec Viewer** by default          |
+| `*.openapi.*`, `*.swagger.*`, `*.asyncapi.*` with `.yaml`/`.yml`/`.json`                      | Opens in **API Spec Viewer** by default          |
+| Any other `.yaml`, `.yml`, `.json`, `.jsonc` (including Arazzo, Overlay, `*.oas.*`)          | Opens in Orca's text editor; **API Spec Viewer** is one click away in the view toggle beside Source |
 
 Only the names in the first two rows open in the viewer by themselves. Orca opens plain YAML and
 JSON itself, so a plugin can only be offered for them, never take them over. Orca matches exact

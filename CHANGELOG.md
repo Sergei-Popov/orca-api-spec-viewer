@@ -7,6 +7,13 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Narrowed the default-open suffix/filename patterns to `openapi`, `swagger` and `asyncapi` across
+  `.yaml`, `.yml` and `.json` (keeping `.yaml`, `.yml`, `.json` and `.jsonc` in the view toggle for
+  Arazzo, Overlay and `*.oas.*` documents) to trim the combined `contributes[].detail` catalog
+  summary under 300 characters.
+
 ## [0.1.2] - 2026-11-25
 
 ### Fixed
