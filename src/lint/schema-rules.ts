@@ -3,10 +3,35 @@
 // schema is visited once (shared YAML aliases too), and references are collected, not followed.
 
 import { isObject, own } from '../spec/pointer'
+import type { Refs } from '../spec/refs'
 import { schemaTypes } from '../spec/schema'
 import { formatLevel } from '../spec/schema-format'
 import { actualType, type WalkContext } from './walker'
 import { duplicateIndexes, jsonText, sameJson } from '../spec/json-text'
+
+const REF_SIBLING_KEYS = [
+  'type',
+  'enum',
+  'const',
+  'default',
+  'example',
+  'examples',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'minProperties',
+  'maxProperties',
+  'minContains',
+  'maxContains'
+]
 
 const TYPES_OLD = ['string', 'number', 'integer', 'boolean', 'array', 'object']
 const TYPES_NEW = [...TYPES_OLD, 'null']
@@ -105,6 +130,9 @@ function checkOne(schema: Record<string, unknown>, path: string[], ctx: WalkCont
       const siblings = Object.keys(schema).filter((k) => k !== '$ref' && !k.startsWith('x-') && k !== 'description')
       if (siblings.length > 0) ctx.problems.info('ref-siblings', path, { fields: siblings.join(', ') })
       return []
+    }
+    if (REF_SIBLING_KEYS.some((k) => Object.prototype.hasOwnProperty.call(schema, k))) {
+      ;(ctx.refSiblings ??= []).push({ schema, ref, path, level: schemaLevel(ctx) })
     }
   }
   const dynamicRef = own(schema, '$dynamicRef')
@@ -267,7 +295,101 @@ function show(value: unknown): string {
   return cut ? text.slice(0, 59) + '…' : text
 }
 
-/** enum, default and example against the schema's own types and enum. */
+/** Checks a value against a schema's `const` and bounds (`minimum`, `minLength`, `pattern`, …). */
+export function violatedConstraint(schema: Record<string, unknown>, value: unknown): string | null {
+  if (Object.prototype.hasOwnProperty.call(schema, 'const')) {
+    const c = own(schema, 'const')
+    if (!sameValue(value, c)) return `const ${show(c)}`
+  }
+  if (typeof value === 'number') {
+    const min = own(schema, 'minimum')
+    const exMin = own(schema, 'exclusiveMinimum')
+    if (typeof min === 'number') {
+      if (exMin === true ? value <= min : value < min) return `${exMin === true ? 'exclusiveMinimum' : 'minimum'} ${min}`
+    }
+    if (typeof exMin === 'number' && value <= exMin) return `exclusiveMinimum ${exMin}`
+    const max = own(schema, 'maximum')
+    const exMax = own(schema, 'exclusiveMaximum')
+    if (typeof max === 'number') {
+      if (exMax === true ? value >= max : value > max) return `${exMax === true ? 'exclusiveMaximum' : 'maximum'} ${max}`
+    }
+    if (typeof exMax === 'number' && value >= exMax) return `exclusiveMaximum ${exMax}`
+    const mult = own(schema, 'multipleOf')
+    if (typeof mult === 'number' && mult > 0) {
+      const q = value / mult
+      if (Math.abs(q - Math.round(q)) > 1e-9) return `multipleOf ${mult}`
+    }
+  }
+  if (typeof value === 'string') {
+    const len = [...value].length
+    const minLen = own(schema, 'minLength')
+    if (typeof minLen === 'number' && minLen >= 0 && len < minLen) return `minLength ${minLen}`
+    const maxLen = own(schema, 'maxLength')
+    if (typeof maxLen === 'number' && maxLen >= 0 && len > maxLen) return `maxLength ${maxLen}`
+    const pattern = own(schema, 'pattern')
+    if (typeof pattern === 'string' && value.length <= 2000 && validRegExp(pattern)) {
+      let matched = true
+      try {
+        matched = new RegExp(pattern, 'u').test(value)
+      } catch {
+        try {
+          matched = new RegExp(pattern).test(value)
+        } catch {
+          matched = true
+        }
+      }
+      if (!matched) return `pattern /${pattern.length > 40 ? pattern.slice(0, 39) + '…' : pattern}/`
+    }
+  }
+  if (Array.isArray(value)) {
+    const minItems = own(schema, 'minItems')
+    if (typeof minItems === 'number' && minItems >= 0 && value.length < minItems) return `minItems ${minItems}`
+    const maxItems = own(schema, 'maxItems')
+    if (typeof maxItems === 'number' && maxItems >= 0 && value.length > maxItems) return `maxItems ${maxItems}`
+    if (own(schema, 'uniqueItems') === true && duplicateIndexes(value).length > 0) return 'uniqueItems'
+  }
+  if (isObject(value)) {
+    const count = Object.keys(value).length
+    const minProps = own(schema, 'minProperties')
+    if (typeof minProps === 'number' && minProps >= 0 && count < minProps) return `minProperties ${minProps}`
+    const maxProps = own(schema, 'maxProperties')
+    if (typeof maxProps === 'number' && maxProps >= 0 && count > maxProps) return `maxProperties ${maxProps}`
+  }
+  return null
+}
+
+/** Checks a single `default` or `example` value against `types`, `enum`, `const` and bounds. */
+function checkOneValue(
+  schema: Record<string, unknown>,
+  value: unknown,
+  path: string[],
+  ctx: WalkContext,
+  types: string[],
+  allowed: unknown[] | undefined,
+  nullable: boolean,
+  kind: 'default' | 'example'
+): boolean {
+  if (value === null && nullable) return false
+  if (!fitsTypes(value, types)) {
+    if (kind === 'default') ctx.problems.error('invalid-default', path, { value: show(value), type: types.join(' | ') })
+    else ctx.problems.warn('invalid-example', path, { value: show(value), type: types.join(' | ') })
+    return true
+  }
+  if (allowed && !allowed.some((a) => sameValue(a, value))) {
+    if (kind === 'default') ctx.problems.error('enum-default', path, { value: show(value) })
+    else ctx.problems.warn('enum-example', path, { value: show(value) })
+    return true
+  }
+  const violated = violatedConstraint(schema, value)
+  if (violated) {
+    if (kind === 'default') ctx.problems.error('default-constraint', path, { value: show(value), constraint: violated })
+    else ctx.problems.warn('example-constraint', path, { value: show(value), constraint: violated })
+    return true
+  }
+  return false
+}
+
+/** enum, default and example against the schema's own types, enum and bounds. */
 function checkValues(schema: Record<string, unknown>, path: string[], ctx: WalkContext, types: string[]): void {
   const enumValues = own(schema, 'enum')
   let allowed: unknown[] | undefined
@@ -289,21 +411,15 @@ function checkValues(schema: Record<string, unknown>, path: string[], ctx: WalkC
   // A null value fits a nullable schema even without a `type` (nothing constrains it then).
   const nullable = types.includes('null') || own(schema, 'nullable') === true
   if (Object.prototype.hasOwnProperty.call(schema, 'default')) {
-    const value = own(schema, 'default')
-    if (!fitsTypes(value, types) && !(value === null && nullable)) {
-      ctx.problems.error('invalid-default', [...path, 'default'], { value: show(value), type: types.join(' | ') })
-    } else if (allowed && !allowed.some((a) => sameValue(a, value)) && !(value === null && nullable)) {
-      ctx.problems.error('enum-default', [...path, 'default'], { value: show(value) })
-    }
+    checkOneValue(schema, own(schema, 'default'), [...path, 'default'], ctx, types, allowed, nullable, 'default')
   }
   if (Object.prototype.hasOwnProperty.call(schema, 'example')) {
-    const value = own(schema, 'example')
-    if (!fitsTypes(value, types) && !(value === null && nullable)) ctx.problems.warn('invalid-example', [...path, 'example'], { value: show(value), type: types.join(' | ') })
+    checkOneValue(schema, own(schema, 'example'), [...path, 'example'], ctx, types, allowed, nullable, 'example')
   }
   const examples = own(schema, 'examples')
   if (Array.isArray(examples) && schemaLevel(ctx) >= 31) {
     examples.forEach((value, index) => {
-      if (!fitsTypes(value, types)) ctx.problems.warn('invalid-example', [...path, 'examples', String(index)], { value: show(value), type: types.join(' | ') })
+      checkOneValue(schema, value, [...path, 'examples', String(index)], ctx, types, allowed, nullable, 'example')
     })
   }
 }
@@ -393,5 +509,81 @@ export function reportRequired(ctx: WalkContext, resolve: (ref: string, at: stri
   }
   for (const { schema, path, name } of ctx.required ?? []) {
     if (!parts.has(schema)) ctx.problems.warn('required-not-defined', path, { name })
+  }
+}
+
+/**
+ * Checks OpenAPI 3.1+ `$ref` siblings against their resolved local target: incompatible `type` or
+ * `enum` intersections, contradictory bounds, and sibling `default`/`example`/`examples` values.
+ */
+export function checkRefSiblings(ctx: WalkContext, refs: Refs): void {
+  for (const entry of ctx.refSiblings ?? []) {
+    const { schema, ref, path, level } = entry
+    const res = refs.resolve(ref, '', false, path)
+    if (res.kind !== 'local') continue
+    const followedTarget = refs.follow(res.value, res.loc)
+    if (followedTarget.stop || followedTarget.cycle || !isObject(followedTarget.value)) continue
+    const target = followedTarget.value
+    const myTypes = own(schema, 'type') !== undefined ? schemaTypes(schema) : []
+    const targetTypes = own(target, 'type') !== undefined ? schemaTypes(target) : []
+    if (myTypes.length > 0 && targetTypes.length > 0) {
+      const allows = (list: string[], t: string) => list.includes(t) || (t === 'integer' && list.includes('number'))
+      const overlap = myTypes.some((t) => allows(targetTypes, t)) || targetTypes.some((t) => allows(myTypes, t))
+      if (!overlap) ctx.problems.error('contradictory-schema', [...path, 'type'], { ref, keyword: 'type' })
+    }
+    const myEnum = own(schema, 'enum')
+    const targetEnum = own(target, 'enum')
+    if (Array.isArray(myEnum) && myEnum.length > 0 && Array.isArray(targetEnum) && targetEnum.length > 0) {
+      const overlap = myEnum.some((v) => targetEnum.some((u) => sameValue(v, u)))
+      if (!overlap) ctx.problems.error('contradictory-schema', [...path, 'enum'], { ref, keyword: 'enum' })
+    }
+    const boundPairs: [string, string][] = [
+      ['minimum', 'maximum'],
+      ['minLength', 'maxLength'],
+      ['minItems', 'maxItems'],
+      ['minProperties', 'maxProperties'],
+      ['minContains', 'maxContains']
+    ]
+    for (const [minK, maxK] of boundPairs) {
+      const sMin = own(schema, minK)
+      const tMin = own(target, minK)
+      const sMax = own(schema, maxK)
+      const tMax = own(target, maxK)
+      const effMin = typeof sMin === 'number' && typeof tMin === 'number' ? Math.max(sMin, tMin) : typeof sMin === 'number' ? sMin : typeof tMin === 'number' ? tMin : undefined
+      const effMax = typeof sMax === 'number' && typeof tMax === 'number' ? Math.min(sMax, tMax) : typeof sMax === 'number' ? sMax : typeof tMax === 'number' ? tMax : undefined
+      const selfBad = typeof sMin === 'number' && typeof sMax === 'number' && sMin > sMax
+      const targetBad = typeof tMin === 'number' && typeof tMax === 'number' && tMin > tMax
+      if (effMin !== undefined && effMax !== undefined && effMin > effMax && !selfBad && !targetBad) {
+        ctx.problems.error('min-max', [...path, typeof sMin === 'number' ? minK : maxK], { min: minK, max: maxK, a: effMin, b: effMax })
+      }
+    }
+    const mergedFollowed = refs.follow(schema, { doc: '', path })
+    const merged = isObject(mergedFollowed.value) ? mergedFollowed.value : target
+    const mergedTypes = schemaTypes(merged)
+    const mergedEnum = Array.isArray(own(merged, 'enum')) ? (own(merged, 'enum') as unknown[]) : undefined
+    const mergedNullable = mergedTypes.includes('null') || own(merged, 'nullable') === true
+    const ownTypes = schemaTypes(schema)
+    const ownEnum = Array.isArray(own(schema, 'enum')) ? (own(schema, 'enum') as unknown[]) : undefined
+    const ownNullable = ownTypes.includes('null') || own(schema, 'nullable') === true
+    const failedSelf = (value: unknown) => {
+      if (value === null && ownNullable) return false
+      if (!fitsTypes(value, ownTypes)) return true
+      if (ownEnum && !ownEnum.some((a) => sameValue(a, value))) return true
+      return violatedConstraint(schema, value) !== null
+    }
+    if (Object.prototype.hasOwnProperty.call(schema, 'default')) {
+      const value = own(schema, 'default')
+      if (!failedSelf(value)) checkOneValue(merged, value, [...path, 'default'], ctx, mergedTypes, mergedEnum, mergedNullable, 'default')
+    }
+    if (Object.prototype.hasOwnProperty.call(schema, 'example')) {
+      const value = own(schema, 'example')
+      if (!failedSelf(value)) checkOneValue(merged, value, [...path, 'example'], ctx, mergedTypes, mergedEnum, mergedNullable, 'example')
+    }
+    const examples = own(schema, 'examples')
+    if (Array.isArray(examples) && level >= 31) {
+      examples.forEach((value, index) => {
+        if (!failedSelf(value)) checkOneValue(merged, value, [...path, 'examples', String(index)], ctx, mergedTypes, mergedEnum, mergedNullable, 'example')
+      })
+    }
   }
 }

@@ -27,5 +27,10 @@ export const icons = {
   braces: icon('<path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/>'),
   expand: icon('<path d="m7 15 5 5 5-5M7 9l5-5 5 5"/>'),
   collapse: icon('<path d="m7 20 5-5 5 5M7 4l5 5 5-5"/>'),
-  list: icon('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>')
+  list: icon('<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>'),
+  spark: icon('<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3Z"/>'),
+  diff: icon('<path d="M8 7h8M12 3v8M8 17h8"/>'),
+  pin: icon('<path d="M12 17v5M9 11V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6l2 2v2H7v-2l2-2Z"/>'),
+  save: icon('<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/>'),
+  check: icon('<path d="M9 12l2 2 4-4"/><rect x="4" y="4" width="16" height="16" rx="2"/>')
 }

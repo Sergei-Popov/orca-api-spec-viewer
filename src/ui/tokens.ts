@@ -20,7 +20,7 @@ export const HIGHLIGHT_LIMIT = 400_000
 const JSON_TOKENS = /("(?:\\.|[^"\\\n])*"?)(\s*:)?|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g
 const SHELL_TOKENS = /('[^']*'?)|("(?:\\.|[^"\\])*"?)|(^|\s)(--?[A-Za-z][\w-]*)|(#[^\n]*)/g
 const JS_TOKENS =
-  /('(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?)|\b(const|let|await|import|from|async|function|return|new|true|false|null|True|False|None)\b|(-?\b\d+(?:\.\d+)?\b)|((?:\/\/|#)[^\n]*)/g
+  /('(?:\\.|[^'\\\n])*'?|"(?:\\.|[^"\\\n])*"?|`(?:\\.|[^`\\])*`?)|\b(const|let|await|import|from|async|function|return|new|true|false|null|True|False|None|export|interface|type|readonly|unknown|never|string|number|boolean|undefined|void|typeof|Record|Array)\b|(-?\b\d+(?:\.\d+)?\b)|((?:\/\/|#)[^\n]*|\/\*[^\n*]*\*\/)/g
 
 export function codeTokens(text: string, language: CodeLanguage): CodeToken[] {
   if (language === 'text' || text.length >= HIGHLIGHT_LIMIT) return [{ kind: '', text }]

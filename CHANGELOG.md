@@ -7,6 +7,40 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Added
+
+- **Brief for AI agent** (`For agent` toolbar dialog and one-click buttons on operations, tags,
+  components, problems, diff reviews and bug reports): generates compact, budget-capped Markdown
+  contracts with deduplicated TypeScript types, `curl` samples, source line numbers and pointers;
+  supports pinning multiple endpoints/schemas into a shared brief and exporting via clipboard or
+  `orca.files.saveAs` (`.md`).
+- **Live Contract Diff & Breaking Changes** (`Diff` toolbar view): automatically compares live
+  edits against the opened baseline (or any file chosen via **Compare with file…**) across OpenAPI
+  3.x, Swagger 2.0 and AsyncAPI 2/3, classifying breaking, compatible and informational changes
+  separately for request and response directions, with sidebar badges and agent review export.
+- **Interactive Payload Builder & Offline Validator**: generate Minimal (required-only), Full,
+  Edge (nulls and bounds), variant or document examples on operation and schema pages, paste real
+  JSON/JSONC payloads to validate offline with exact JSONPath mismatches, and copy or save an
+  actionable **Bug report for agent**.
+- **TypeScript & Zod code generation**: copy or save (`.ts`) generated TypeScript interfaces/types
+  and Zod schemas (with transitive `$ref` declarations and `z.lazy` recursion support) for
+  operations and component schemas.
+- **Review navigation & filters**: HTTP method dropdown and quick sidebar filter chips
+  (**Problems**, **Changed**, **Pinned**, **Deprecated**), per-item problem dots, diff badges and
+  inline page problem chips.
+
+### Fixed
+
+- Closed remaining validation gaps: `default`, `example` and `examples` are now checked against
+  `enum`, `const` and schema bounds; OpenAPI 3.1+ `$ref` siblings are validated against resolved
+  local targets for contradictory `type`, `enum`, bounds and values; links in
+  `components.responses` are checked for missing `operationId`s; AsyncAPI `$ref` entries in
+  `components.securitySchemes` are checked and counted as uses; OpenAPI 3.2 security requirement
+  URIs verify that targets are security schemes; `x-webhooks` `responses.default` references count
+  as uses; and schemas combining `allOf` with `oneOf`/`anyOf` show both in their type summary.
+
 ## [0.1.3] - 2026-12-04
 
 ### Changed

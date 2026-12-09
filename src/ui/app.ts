@@ -7,7 +7,16 @@ import { format, problemMessage, type Strings } from '../i18n'
 import { compareSeverity, type Problem, type Severity } from '../lint/index'
 import type { MarkdownHost } from '../markdown/render'
 import { parseText } from '../parse/index'
+import {
+  buildAsyncOperationBrief,
+  buildComponentBrief,
+  buildDiffBrief,
+  buildOperationsBrief,
+  buildOverviewBrief,
+  buildProblemsBrief
+} from '../spec/agent-brief'
 import { familyLabel } from '../spec/detect'
+import { diffAnalyses, type PageDiffSummary, type SpecDiff } from '../spec/diff'
 import { operationDetails } from '../spec/operation'
 import { flatTags, shortSummary, type Operation } from '../spec/openapi'
 import { fragmentToPath, isObject, own, parsePointer, str, toPointer } from '../spec/pointer'
@@ -18,15 +27,23 @@ import { banner, chip, methodBadge, type PageCtx } from './context'
 import { append, button, clickable, copyText, h, highlight, svg } from './dom'
 import { icons } from './icons'
 import { isHistoryArrow, searchKey } from './keys'
-import { componentPage, openApiOverview, operationPage, tagPage } from './openapi-pages'
+import { componentPage, componentUsedByTitles, openApiOverview, operationPage, tagPage } from './openapi-pages'
 import { arazzoOverview, asyncComponentPage, asyncOperationPage, asyncOverview, channelPage, notSpecPage, overlayOverview, serverPage, workflowPage } from './other-pages'
+import { agentBriefDialog, diffPage, type AgentBriefScope } from './review-widgets'
 import { VirtualList } from './virtual'
 import { MAX_LINE } from '../parse/lines'
 
 export interface AppHost {
   locale: string
   openExternal?: (url: string) => Promise<{ opened: boolean; reason?: string }>
+  saveAs?: (options: {
+    suggestedName?: string
+    mimeType?: string
+    data: string | ArrayBuffer | ArrayBufferView
+  }) => Promise<{ status: 'saved' | 'cancelled' }>
 }
+
+type SideFilterMode = 'all' | 'problems' | 'changed' | 'pinned' | 'deprecated'
 
 interface Route {
   key: string
@@ -57,11 +74,15 @@ export class App {
   private readonly fwdBtn: HTMLButtonElement
   private readonly sideBtn: HTMLButtonElement
   private readonly searchBtn: HTMLElement
+  private readonly agentBtn: HTMLButtonElement
+  private readonly diffBtn: HTMLButtonElement
   private readonly problemsBtn: HTMLButtonElement
   private readonly sourceBtn: HTMLButtonElement
   private readonly side: HTMLElement
   private readonly filterInput: HTMLInputElement
+  private readonly methodSelect: HTMLSelectElement
   private readonly pathsBtn: HTMLButtonElement
+  private readonly sideChips: HTMLElement
   private readonly nav: VirtualList<NavRow>
   private readonly navEmpty: HTMLElement
   private readonly main: HTMLElement
@@ -71,12 +92,15 @@ export class App {
   private readonly panelHead: HTMLElement
   private readonly toastEl: HTMLElement
   private readonly fileInput: HTMLInputElement
+  private readonly compareInput: HTMLInputElement
   private overlay: HTMLElement | null = null
   private dropzone: HTMLElement | null = null
   private toastTimer = 0
   // Document
   private text: string | null = null
   private analysis: Analysis | null = null
+  private baseline: { analysis: Analysis; label: string } | null = null
+  private diff: SpecDiff | null = null
   private tree: NavNode[] = []
   private rows: NavRow[] = []
   private expanded = new Set<string>()
@@ -90,11 +114,15 @@ export class App {
   private documents = new Map<string, unknown>()
   private problemRows: ProblemRow[] = []
   private visibleProblems: ProblemRow[] = []
+  private pageProblems = new Map<string, { errors: number; warnings: number }>()
+  private pinned = new Set<string>()
   // View state
   private route: Route = { key: 'overview' }
   private history: Route[] = []
   private future: Route[] = []
   private filter = ''
+  private sideFilterMode: SideFilterMode = 'all'
+  private methodFilter = ''
   private showPaths = false
   private sidebarOpen = true
   private panelOpen = false
@@ -116,9 +144,11 @@ export class App {
     this.titleEl = h('div', { className: 'title' })
     const key = searchKey(isMac())
     this.searchBtn = clickable(h('div', { className: 'searchbox' }, svg(icons.search), h('span', null, t.search), h('span', { className: 'kbd' }, key)), () => this.openSearch(), format(t.searchHint, { key }))
+    this.agentBtn = button('tool', [svg(icons.spark), h('span', { className: 'tlabel' }, t.forAgent)], t.forAgentHint, () => this.openAgentBrief())
+    this.diffBtn = button('tool', [svg(icons.diff), h('span', { className: 'tlabel' }, t.diff)], t.diffHint, () => (this.route.key === 'diff' ? this.back() : this.go('diff')))
     this.problemsBtn = button('tool', [svg(icons.ok)], t.problemsHint, () => this.togglePanel())
     this.sourceBtn = button('tool', [svg(icons.code)], t.sourceHint, () => (this.route.key === 'source' ? this.back() : this.go('source')))
-    this.bar = h('div', { className: 'bar' }, this.sideBtn, this.backBtn, this.fwdBtn, this.titleEl, h('span', { className: 'spacer' }), this.searchBtn, this.problemsBtn, this.sourceBtn)
+    this.bar = h('div', { className: 'bar' }, this.sideBtn, this.backBtn, this.fwdBtn, this.titleEl, h('span', { className: 'spacer' }), this.searchBtn, this.agentBtn, this.diffBtn, this.problemsBtn, this.sourceBtn)
 
     this.filterInput = h('input', { className: 'input', type: 'search', placeholder: t.filter, 'aria-label': format(t.filterHint, { key }), title: format(t.filterHint, { key }), spellcheck: 'false' })
     this.filterInput.addEventListener('input', () => {
@@ -142,18 +172,25 @@ export class App {
         this.refreshNav()
       }
     })
+    this.methodSelect = h('select', { className: 'mselect', 'aria-label': t.methodAll, title: t.methodAll, hidden: true })
+    this.methodSelect.addEventListener('change', () => {
+      this.methodFilter = this.methodSelect.value
+      this.focusRow = -1
+      this.refreshNav()
+    })
     this.pathsBtn = button('tool', svg(icons.list), t.showPaths, () => {
       this.showPaths = !this.showPaths
       this.pathsBtn.classList.toggle('on', this.showPaths)
       this.pathsBtn.title = this.showPaths ? t.showSummaries : t.showPaths
       this.nav.refresh()
     })
+    this.sideChips = h('div', { className: 'sidechips', hidden: true })
     this.nav = new VirtualList<NavRow>({ rowHeight: 26, render: (row, index) => this.navRow(row, index) })
     this.nav.el.tabIndex = 0
     this.nav.el.setAttribute('role', 'tree')
     this.nav.el.addEventListener('keydown', (event) => this.navKey(event))
     this.navEmpty = h('div', { className: 'empty-note', hidden: true })
-    this.side = h('div', { className: 'side' }, h('div', { className: 'sidefilter' }, this.filterInput, this.pathsBtn), this.navEmpty, this.nav.el)
+    this.side = h('div', { className: 'side' }, h('div', { className: 'sidefilter' }, this.filterInput, this.methodSelect, this.pathsBtn), this.sideChips, this.navEmpty, this.nav.el)
 
     this.content = h('div', { className: 'content', tabindex: '-1' })
     this.problemList = new VirtualList<ProblemRow>({ rowHeight: 28, render: (row, index) => this.problemRow(row, index) })
@@ -167,7 +204,13 @@ export class App {
       this.fileInput.value = ''
       void this.addFiles(files)
     })
-    this.root = h('div', { className: 'app' }, this.bar, h('div', { className: 'body' }, this.side, this.main), this.toastEl, this.fileInput)
+    this.compareInput = h('input', { type: 'file', accept: '.yaml,.yml,.json,.jsonc,application/json,application/yaml,text/yaml', hidden: true })
+    this.compareInput.addEventListener('change', () => {
+      const file = this.compareInput.files?.[0]
+      this.compareInput.value = ''
+      if (file) void this.loadBaselineFile(file)
+    })
+    this.root = h('div', { className: 'app' }, this.bar, h('div', { className: 'body' }, this.side, this.main), this.toastEl, this.fileInput, this.compareInput)
 
     document.addEventListener('keydown', (event) => this.globalKey(event))
     document.addEventListener('mouseup', (event) => {
@@ -214,6 +257,14 @@ export class App {
     const started = performance.now()
     this.analysis = analyze(text, this.documents)
     const a = this.analysis
+    if (this.baseline === null && a.detection.spec && isObject(a.parsed.value)) {
+      this.baseline = { analysis: a, label: this.t.diffOpenedVersion }
+      this.diff = diffAnalyses(a, a)
+    } else if (this.baseline && a.detection.spec && isObject(a.parsed.value)) {
+      this.diff = diffAnalyses(this.baseline.analysis, a)
+    } else {
+      this.diff = null
+    }
     console.info(`[api-spec-viewer] ${a.parsed.format}, ${(text.length / 1048576).toFixed(1)} MiB: parse ${Math.round(a.timings.parse)} ms, model ${Math.round(a.timings.model)} ms, lint ${Math.round(a.timings.lint)} ms, ${a.problems.length} problems; total ${Math.round(performance.now() - started)} ms`)
     this.rebuild()
     if (!this.panelTouched) this.panelOpen = this.shouldOpenPanel()
@@ -276,6 +327,17 @@ export class App {
       return { problem, line: position?.line ?? 0, column: position?.column ?? 0, message: problemMessage(this.t, problem), pointer: problem.path.length ? '#' + toPointer(problem.path) : '' }
     })
     this.problemRows.sort((x, y) => x.line - y.line || compareSeverity(x.problem.severity, y.problem.severity))
+    this.pageProblems.clear()
+    for (const row of this.problemRows) {
+      if (row.problem.path.length === 0 || row.problem.severity === 'info') continue
+      const key = pageFor(this.index, row.problem.path)
+      const entry = this.pageProblems.get(key) ?? { errors: 0, warnings: 0 }
+      if (row.problem.severity === 'error') entry.errors++
+      else entry.warnings++
+      this.pageProblems.set(key, entry)
+    }
+    this.updateMethodSelect()
+    this.renderSideChips()
     this.refreshNav()
   }
 
@@ -296,7 +358,7 @@ export class App {
   }
 
   private pageExists(key: string): boolean {
-    if (key === 'overview' || key === 'source') return true
+    if (key === 'overview' || key === 'source' || key === 'diff') return true
     return this.titles.has(key) || !!this.findOperation(key)
   }
 
@@ -396,6 +458,18 @@ export class App {
       showLine: (line) => this.go('source', undefined, line),
       lineOf: (loc) => (loc.doc === '' ? (a.parsed.position(loc.path)?.line ?? null) : null),
       copy: (text) => void this.copy(text),
+      saveAs: this.host.saveAs ? (options) => void this.saveFile(options) : undefined,
+      isPinned: (key) => this.pinned.has(key),
+      togglePin: (key) => this.togglePin(key),
+      openAgentBrief: (scope) => this.openAgentBrief(scope),
+      diffSummaryFor: (key) => this.diff?.byPageKey.get(key) ?? null,
+      openDiff: () => this.go('diff'),
+      problemCountFor: (key) => this.pageProblems.get(key) ?? null,
+      showProblemsFor: (prefix) => {
+        this.problemFilter = prefix
+        this.severities = new Set<Severity>(['error', 'warning', 'info'])
+        this.togglePanel(true)
+      },
       isOpen: (id, byDefault) => this.openState.get(id) ?? byDefault,
       setOpen: (id, open) => this.openState.set(id, open),
       clearOpen: (prefix) => {
@@ -427,13 +501,13 @@ export class App {
     const key = this.route.key
     let page: HTMLElement
     try {
-      page = key === 'source' ? this.sourcePage() : this.page(key)
+      page = key === 'source' ? this.sourcePage() : key === 'diff' ? this.diffView() : this.page(key)
     } catch (error) {
       console.error('[api-spec-viewer] cannot draw the page', key, error)
       page = h('div', { className: 'page' }, banner('error', String(error instanceof Error ? error.message : error)))
     }
     const notices = this.notices()
-    if (notices && key !== 'source') page.prepend(notices)
+    if (notices && key !== 'source' && key !== 'diff') page.prepend(notices)
     this.content.replaceChildren(page)
     this.content.classList.toggle('srcmode', key === 'source')
     this.content.style.overflow = key === 'source' ? 'hidden' : ''
@@ -446,6 +520,7 @@ export class App {
       }
     } else this.content.scrollTop = 0
     this.sourceBtn.classList.toggle('on', key === 'source')
+    this.diffBtn.classList.toggle('on', key === 'diff')
   }
 
   /** Banners above every page: syntax errors, a newer version than known. */
@@ -553,8 +628,23 @@ export class App {
     this.side.classList.toggle('closed', !this.sidebarOpen || !spec)
     this.sideBtn.hidden = !spec
     this.searchBtn.hidden = !spec
+    this.agentBtn.hidden = !spec
+    const comparableKind = a?.model?.kind === 'openapi' || a?.model?.kind === 'asyncapi'
+    this.diffBtn.hidden = !spec || !comparableKind
     this.backBtn.hidden = this.fwdBtn.hidden = !spec
     this.sideBtn.classList.toggle('on', this.sidebarOpen)
+    // Agent brief button badge.
+    this.agentBtn.replaceChildren(svg(icons.spark), h('span', { className: 'tlabel' }, this.t.forAgent))
+    if (this.pinned.size > 0) this.agentBtn.append(h('span', { className: 'tbadge' }, String(this.pinned.size)))
+    // Diff button badge.
+    this.diffBtn.replaceChildren(svg(icons.diff), h('span', { className: 'tlabel' }, this.t.diff))
+    const dCounts = this.diff?.counts
+    if (dCounts && dCounts.breaking > 0) {
+      this.diffBtn.append(h('span', { className: 'tbadge err' }, `${dCounts.breaking}!`))
+    } else if (dCounts && dCounts.nonBreaking + dCounts.info > 0) {
+      this.diffBtn.append(h('span', { className: 'tbadge' }, String(dCounts.nonBreaking + dCounts.info)))
+    }
+    this.diffBtn.classList.toggle('on', this.route.key === 'diff')
     // Problem counts.
     const counts = { error: 0, warning: 0, info: 0 }
     for (const r of this.problemRows) counts[r.problem.severity]++
@@ -586,12 +676,95 @@ export class App {
 
   // Sidebar -----------------------------------------------------------------------------------
 
+  private updateMethodSelect(): void {
+    const methods = new Set<string>()
+    const walk = (nodes: NavNode[]) => {
+      for (const n of nodes) {
+        if (n.method && n.key?.startsWith('op:')) methods.add(n.method.toLowerCase())
+        if (n.children) walk(n.children)
+      }
+    }
+    walk(this.tree)
+    const list = [...methods]
+    this.methodSelect.hidden = list.length <= 1
+    if (!list.includes(this.methodFilter)) this.methodFilter = ''
+    this.methodSelect.replaceChildren(
+      h('option', { value: '' }, this.t.methodAll),
+      ...list.map((m) => h('option', { value: m }, m.toUpperCase()))
+    )
+    this.methodSelect.value = this.methodFilter
+  }
+
+  private renderSideChips(): void {
+    const t = this.t
+    let probItems = 0
+    let changedItems = 0
+    let pinnedItems = 0
+    let depItems = 0
+    const walk = (nodes: NavNode[]) => {
+      for (const n of nodes) {
+        if (n.kind === 'item' && n.key) {
+          if (this.pageProblems.has(n.key)) probItems++
+          if (this.diff?.byPageKey.has(n.key)) changedItems++
+          if (this.pinned.has(n.key)) pinnedItems++
+          if (n.deprecated) depItems++
+        }
+        if (n.children) walk(n.children)
+      }
+    }
+    walk(this.tree)
+    const anyFilter = probItems > 0 || changedItems > 0 || pinnedItems > 0 || depItems > 0
+    if (!anyFilter) {
+      this.sideFilterMode = 'all'
+      this.sideChips.hidden = true
+      this.sideChips.replaceChildren()
+      return
+    }
+    if (
+      (this.sideFilterMode === 'problems' && probItems === 0) ||
+      (this.sideFilterMode === 'changed' && changedItems === 0) ||
+      (this.sideFilterMode === 'pinned' && pinnedItems === 0) ||
+      (this.sideFilterMode === 'deprecated' && depItems === 0)
+    ) {
+      this.sideFilterMode = 'all'
+    }
+    this.sideChips.hidden = false
+    this.sideChips.replaceChildren()
+    const mk = (mode: SideFilterMode, label: string, count?: number) => {
+      const btn = button(`schip${this.sideFilterMode === mode ? ' on' : ''}`, count !== undefined ? `${label} ${count}` : label, undefined, () => {
+        this.sideFilterMode = mode
+        this.focusRow = -1
+        this.renderSideChips()
+        this.refreshNav()
+      })
+      return btn
+    }
+    this.sideChips.append(mk('all', t.filterAll))
+    if (probItems > 0) this.sideChips.append(mk('problems', t.sideFilterProblems, probItems))
+    if (changedItems > 0) this.sideChips.append(mk('changed', t.filterChanged, changedItems))
+    if (pinnedItems > 0) this.sideChips.append(mk('pinned', t.filterPinned, pinnedItems))
+    if (depItems > 0) this.sideChips.append(mk('deprecated', t.filterDeprecated, depItems))
+  }
+
   private refreshNav(): void {
-    this.rows = flattenNav(this.tree, this.expanded, this.filter)
+    const mode = this.sideFilterMode
+    const method = this.methodFilter
+    const predicate =
+      mode === 'all' && !method
+        ? undefined
+        : (node: NavNode) => {
+            if (method && node.method?.toLowerCase() !== method) return false
+            if (mode === 'problems') return !!node.key && this.pageProblems.has(node.key)
+            if (mode === 'changed') return !!node.key && !!this.diff?.byPageKey.has(node.key)
+            if (mode === 'pinned') return !!node.key && this.pinned.has(node.key)
+            if (mode === 'deprecated') return !!node.deprecated
+            return true
+          }
+    this.rows = flattenNav(this.tree, this.expanded, this.filter, predicate)
     this.nav.setItems(this.rows)
-    const empty = this.filter.trim() !== '' && this.rows.length === 0
+    const empty = (this.filter.trim() !== '' || !!predicate) && this.rows.length === 0
     this.navEmpty.hidden = !empty
-    this.navEmpty.textContent = empty ? format(this.t.noMatches, { q: this.filter.trim() }) : ''
+    this.navEmpty.textContent = empty ? format(this.t.noMatches, { q: this.filter.trim() || this.methodFilter.toUpperCase() || this.sideFilterMode }) : ''
   }
 
   private currentPageKey(): string {
@@ -628,6 +801,27 @@ export class App {
     // rather than cut to a letter (`.nrow .txt`).
     if (detail && node.kind === 'item' && !isOperation) el.append(h('span', { className: 'txt' }, lbl, h('span', { className: 'det' }, detail)))
     else el.append(lbl)
+    if (node.kind === 'item' && node.key) {
+      const pCount = this.pageProblems.get(node.key)
+      if (pCount && pCount.errors + pCount.warnings > 0) {
+        el.append(h('span', { className: `ndot ${pCount.errors > 0 ? 'error' : 'warning'}`, title: this.t.pageProblems(pCount.errors + pCount.warnings) }))
+      }
+      const dSum = this.diff?.byPageKey.get(node.key)
+      if (dSum) {
+        const cls = dSum.breaking > 0 ? 'breaking' : dSum.status === 'added' ? 'added' : 'modified'
+        const sym = dSum.breaking > 0 ? '!' : dSum.status === 'added' ? '+' : '~'
+        el.append(h('span', { className: `ndiff ${cls}` }, sym))
+      }
+      if (node.key.startsWith('op:') || node.key.startsWith('c:')) {
+        const isPin = this.pinned.has(node.key)
+        const pinEl = h('button', { type: 'button', className: `npin${isPin ? ' on' : ''}`, title: isPin ? this.t.unpin : this.t.pin, 'aria-label': isPin ? this.t.unpin : this.t.pin }, svg(icons.pin))
+        pinEl.addEventListener('click', (event) => {
+          event.stopPropagation()
+          this.togglePin(node.key!)
+        })
+        el.append(pinEl)
+      }
+    }
     if (node.kind !== 'item' && node.count !== undefined) el.append(h('span', { className: 'cnt' }, String(node.count)))
     el.title = [node.label, node.detail].filter(Boolean).join('\n')
     chev.addEventListener('click', (event) => {
@@ -736,6 +930,20 @@ export class App {
       sevButton('info', t.infos(counts.info)),
       filter,
       h('span', { className: 'spacer' }),
+      this.problemRows.length > 0
+        ? button('tool on', [svg(icons.spark), t.copyForAgent], t.copyForAgentHint, () => {
+            if (!this.analysis) return
+            const list = this.visibleProblems.length > 0 ? this.visibleProblems : this.problemRows
+            void this.copy(buildProblemsBrief(this.analysis, list))
+          })
+        : null,
+      this.problemRows.length > 0 && this.host.saveAs
+        ? button('tool', [svg(icons.save), t.agentSave], t.agentSave, () => {
+            if (!this.analysis) return
+            const list = this.visibleProblems.length > 0 ? this.visibleProblems : this.problemRows
+            void this.saveFile({ suggestedName: 'api-problems-brief.md', mimeType: 'text/markdown', data: buildProblemsBrief(this.analysis, list) })
+          })
+        : null,
       this.analysis && this.analysis.dropped > 0 ? h('span', { className: 'sub' }, t.moreProblems(this.analysis.dropped)) : null,
       button('tool', svg(icons.close), t.closePanel, () => this.togglePanel(false))
     )
@@ -981,7 +1189,7 @@ export class App {
       if (this.overlay) {
         this.overlay.remove()
         this.overlay = null
-      } else if (this.route.key === 'source') this.back()
+      } else if (this.route.key === 'source' || this.route.key === 'diff') this.back()
     }
   }
 
@@ -1065,6 +1273,179 @@ export class App {
   private async copy(text: string): Promise<void> {
     const ok = await copyText(text)
     this.toast(ok ? this.t.copied : this.t.copyFailed)
+  }
+
+  private async saveFile(options: { suggestedName: string; mimeType: string; data: string }): Promise<void> {
+    if (!this.host.saveAs) return
+    try {
+      const res = await this.host.saveAs(options)
+      if (res.status === 'saved') this.toast(this.t.saved)
+    } catch {
+      this.toast(this.t.saveFailed)
+    }
+  }
+
+  private togglePin(key: string): void {
+    if (this.pinned.has(key)) this.pinned.delete(key)
+    else this.pinned.add(key)
+    this.updateBar()
+    this.renderSideChips()
+    if (this.sideFilterMode === 'pinned') this.refreshNav()
+    else this.nav.refresh()
+    if (this.route.key === key) this.render(this.content.scrollTop)
+  }
+
+  private diffView(): HTMLElement {
+    const a = this.analysis!
+    const ctx = this.ctx('diff')
+    const info = a.model && 'info' in a.model.model ? (a.model.model.info as Record<string, unknown>) : {}
+    const apiTitle = str(own(info, 'title')) ?? this.t.appName
+    const baseline = this.baseline ?? { analysis: a, label: this.t.diffOpenedVersion }
+    const diff = this.diff ?? diffAnalyses(baseline.analysis, a)
+    return diffPage(ctx, diff, baseline.label, apiTitle, {
+      onCompareFile: () => this.compareInput.click(),
+      onResetBaseline: () => {
+        this.baseline = { analysis: a, label: this.t.diffOpenedVersion }
+        this.diff = diffAnalyses(a, a)
+        this.updateBar()
+        this.renderSideChips()
+        this.refreshNav()
+        this.render()
+        this.toast(this.t.diffBaselineUpdated)
+      }
+    })
+  }
+
+  private async loadBaselineFile(file: File): Promise<void> {
+    try {
+      if (file.size > 50 * 1024 * 1024) throw new Error(formatSize(file.size, this.host.locale))
+      const text = await file.text()
+      const baseAnalysis = analyze(text, this.documents)
+      if (!baseAnalysis.detection.spec || !isObject(baseAnalysis.parsed.value)) {
+        throw new Error(this.t.notSpecTitle)
+      }
+      this.baseline = { analysis: baseAnalysis, label: file.name }
+      if (this.analysis) this.diff = diffAnalyses(baseAnalysis, this.analysis)
+      this.updateBar()
+      this.renderSideChips()
+      this.refreshNav()
+      if (this.route.key === 'diff') this.render()
+      else this.go('diff')
+      this.toast(format(this.t.loadedFile, { file: file.name }))
+    } catch (error) {
+      this.toast(format(this.t.loadFailed, { file: file.name, message: error instanceof Error ? error.message : String(error) }))
+    }
+  }
+
+  private openAgentBrief(initialScope?: AgentBriefScope): void {
+    const a = this.analysis
+    if (!a?.detection.spec || !isObject(a.parsed.value)) return
+    this.overlay?.remove()
+    this.overlay = null
+    const ctx = this.ctx(this.route.key)
+    const changedKeys = this.diff ? [...this.diff.byPageKey.keys()] : []
+    const visibleProbs = this.visibleProblems.length > 0 ? this.visibleProblems : this.problemRows
+    const scope: AgentBriefScope = initialScope ?? (this.route.key === 'diff' && changedKeys.length > 0 ? 'changed' : 'current')
+    const close = () => {
+      this.overlay?.remove()
+      this.overlay = null
+    }
+    this.overlay = agentBriefDialog(ctx, {
+      initialScope: scope,
+      pinnedCount: this.pinned.size,
+      changedCount: changedKeys.length,
+      problemsCount: visibleProbs.length,
+      onClearPinned: () => {
+        this.pinned.clear()
+        this.updateBar()
+        this.renderSideChips()
+        this.refreshNav()
+        this.render(this.content.scrollTop)
+      },
+      onClose: close,
+      build: (chosen, opts) => this.buildBriefForScope(chosen, opts)
+    })
+    this.root.append(this.overlay)
+  }
+
+  private buildBriefForScope(scope: AgentBriefScope, opts: { includeTypes: boolean; includeSamples: boolean; includeProblems: boolean }): string {
+    const a = this.analysis!
+    const ctx = this.ctx(this.route.key)
+    const info = a.model && 'info' in a.model.model ? (a.model.model.info as Record<string, unknown>) : {}
+    const apiTitle = str(own(info, 'title')) ?? this.t.appName
+
+    if (scope === 'problems') {
+      const list = this.visibleProblems.length > 0 ? this.visibleProblems : this.problemRows
+      return buildProblemsBrief(a, list)
+    }
+    if (scope === 'changed') {
+      const diff = this.diff ?? diffAnalyses(a, a)
+      const label = this.baseline?.label ?? this.t.diffOpenedVersion
+      const parts = [buildDiffBrief(diff, label, apiTitle)]
+      if (a.model?.kind === 'openapi') {
+        const ops = [...diff.byPageKey.keys()].map((k) => this.findOperation(k)).filter((o): o is Operation => !!o)
+        if (ops.length > 0) parts.push(buildOperationsBrief(a, ops, { includeTypes: true, includeSamples: false, includeProblems: true, title: `${ops.length} changed operations` }))
+      }
+      return parts.join('\n---\n\n')
+    }
+    if (scope === 'pinned') {
+      const parts: string[] = []
+      if (a.model?.kind === 'openapi') {
+        const ops = [...this.pinned].map((k) => this.findOperation(k)).filter((o): o is Operation => !!o)
+        if (ops.length > 0) parts.push(buildOperationsBrief(a, ops, { ...opts, title: `${ops.length} pinned operations` }))
+        for (const key of this.pinned) {
+          for (const [section, entries] of a.model.model.components) {
+            const entry = entries.find((e) => e.key === key)
+            if (entry) parts.push(buildComponentBrief(a, section, entry.name, entry.loc, entry.value, componentUsedByTitles(ctx, entry.loc), opts))
+          }
+        }
+      } else if (a.model?.kind === 'asyncapi') {
+        for (const key of this.pinned) {
+          const op = a.model.model.operations.find((o) => o.key === key)
+          if (op) parts.push(buildAsyncOperationBrief(a, op, opts))
+          for (const [section, entries] of a.model.model.components) {
+            const entry = entries.find((e) => e.key === key)
+            if (entry) parts.push(buildComponentBrief(a, section, entry.name, entry.loc, entry.value, componentUsedByTitles(ctx, entry.loc), opts))
+          }
+        }
+      }
+      return parts.length > 0 ? parts.join('\n---\n\n') : buildOverviewBrief(a, opts)
+    }
+
+    // Current page scope.
+    const key = this.route.key
+    if (key === 'diff' && this.diff) {
+      return buildDiffBrief(this.diff, this.baseline?.label ?? this.t.diffOpenedVersion, apiTitle)
+    }
+    if (a.model?.kind === 'openapi') {
+      const op = this.findOperation(key)
+      if (op) return buildOperationsBrief(a, [op], opts)
+      if (key.startsWith('tag:')) {
+        const tag = flatTags(a.model.model.tags).find((t) => t.key === key)
+        if (tag) {
+          const seen = new Set<string>()
+          const ops: Operation[] = []
+          const walk = (node: typeof tag) => {
+            for (const o of node.operations) if (!seen.has(o.key)) { seen.add(o.key); ops.push(o) }
+            for (const c of node.children) walk(c)
+          }
+          walk(tag)
+          if (ops.length > 0) return buildOperationsBrief(a, ops, { ...opts, title: tag.title || tag.name })
+        }
+      }
+      for (const [section, entries] of a.model.model.components) {
+        const entry = entries.find((e) => e.key === key)
+        if (entry) return buildComponentBrief(a, section, entry.name, entry.loc, entry.value, componentUsedByTitles(ctx, entry.loc), opts)
+      }
+    } else if (a.model?.kind === 'asyncapi') {
+      const op = a.model.model.operations.find((o) => o.key === key)
+      if (op) return buildAsyncOperationBrief(a, op, opts)
+      for (const [section, entries] of a.model.model.components) {
+        const entry = entries.find((e) => e.key === key)
+        if (entry) return buildComponentBrief(a, section, entry.name, entry.loc, entry.value, componentUsedByTitles(ctx, entry.loc), opts)
+      }
+    }
+    return buildOverviewBrief(a, opts)
   }
 
   private toast(text: string): void {

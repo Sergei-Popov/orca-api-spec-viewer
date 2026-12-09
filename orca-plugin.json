@@ -4,8 +4,8 @@
   "execution": "sandboxed-ui",
   "id": "api-spec-viewer",
   "name": "API Spec Viewer",
-  "version": "0.1.3",
-  "description": "Browse OpenAPI 3.x, Swagger 2.0, AsyncAPI 2/3, Arazzo and Overlay files in Orca's tabs: operations, schemas, code samples, search and problems. Opens openapi.yaml and *.openapi.json by itself. Independent; not affiliated with the OpenAPI Initiative, SmartBear or the AsyncAPI Initiative.",
+  "version": "0.2.0",
+  "description": "Browse OpenAPI 3.x, Swagger 2.0, AsyncAPI 2/3, Arazzo and Overlay specs in Orca: AI-agent briefs, live breaking-change diff, offline JSON check, TS/Zod types, samples and lint. Independent; not affiliated with the OpenAPI Initiative, SmartBear or the AsyncAPI Initiative.",
   "author": {
     "name": "Sergei Popov",
     "url": "https://github.com/Sergei-Popov"

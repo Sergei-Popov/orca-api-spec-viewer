@@ -207,3 +207,21 @@ components:
   assert.equal(type('Empty'), '[] | null')
   assert.equal(type('Open'), 'array')
 })
+
+test('a schema with both allOf and oneOf shows both in its type', () => {
+  const a = analyze(`openapi: 3.1.0
+info: { title: T, version: '1' }
+paths: {}
+components:
+  schemas:
+    Base: { type: object, properties: { id: { type: string } } }
+    A: { type: object }
+    B: { type: object }
+    Combined:
+      allOf: [{ $ref: '#/components/schemas/Base' }]
+      oneOf: [{ $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/B' }]
+`)
+  const ctx = { t: stringsFor('en'), refs: a.refs } as unknown as PageCtx
+  const path = ['components', 'schemas', 'Combined']
+  assert.equal(typeText(ctx, getAt(a.parsed.value, path), { doc: '', path }), 'Base & (A | B)')
+})
