@@ -4,6 +4,7 @@
 import type { Analysis } from '../analyze'
 import { format, type Strings } from '../i18n'
 import { renderMarkdown, type MarkdownHost } from '../markdown/render'
+import type { PageDiffSummary } from '../spec/diff'
 import { prettyJson } from '../spec/example'
 import { codeTokens, HIGHLIGHT_LIMIT, type CodeLanguage } from './tokens'
 import { isObject, own, str, toPointer } from '../spec/pointer'
@@ -28,6 +29,14 @@ export interface PageCtx {
   showLine(line: number): void
   lineOf(loc: Loc): number | null
   copy(text: string): void
+  saveAs?: (options: { suggestedName: string; mimeType: string; data: string }) => void
+  isPinned(key: string): boolean
+  togglePin(key: string): void
+  openAgentBrief(scope?: 'current' | 'pinned' | 'changed' | 'problems'): void
+  diffSummaryFor(key: string): PageDiffSummary | null
+  openDiff(): void
+  problemCountFor(key: string): { errors: number; warnings: number } | null
+  showProblemsFor(pointerPrefix: string): void
   isOpen(id: string, byDefault: boolean): boolean
   setOpen(id: string, open: boolean): void
   /** Forgets what was opened or closed under an id prefix (for "Expand all"). */
@@ -52,6 +61,23 @@ export function markdown(ctx: PageCtx, text: unknown, className = 'md'): HTMLEle
 
 export function copyButton(ctx: PageCtx, text: string | (() => string), label = ctx.t.copy): HTMLButtonElement {
   return button('tool copybtn', svg(icons.copy), label, () => ctx.copy(typeof text === 'string' ? text : text()))
+}
+
+export function saveButton(
+  ctx: PageCtx,
+  suggestedName: string | (() => string),
+  mimeType: string,
+  data: string | (() => string),
+  label = ctx.t.save
+): HTMLButtonElement | null {
+  if (!ctx.saveAs) return null
+  return button('tool', svg(icons.save), label, () => {
+    ctx.saveAs?.({
+      suggestedName: typeof suggestedName === 'string' ? suggestedName : suggestedName(),
+      mimeType,
+      data: typeof data === 'string' ? data : data()
+    })
+  })
 }
 
 export function banner(kind: 'error' | 'warning' | 'info' | 'plain', ...children: Child[]): HTMLElement {

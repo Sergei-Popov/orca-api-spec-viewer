@@ -90,6 +90,9 @@ test('the filter keeps matching items and opens their groups', () => {
   assert.deepEqual(rows.map((r) => `${r.depth}:${r.node.label}`), ['0:Operations', '1:pets', '2:List pets', '2:/pets', '0:Schemas', '1:Pet'])
   assert.deepEqual(flattenNav(tree, new Set(), 'createpet').map((r) => r.node.label), ['Operations', 'pets', '/pets'])
   assert.deepEqual(flattenNav(tree, new Set(), 'get order').map((r) => r.node.label), ['Operations', 'orders', 'Get an order'])
+  // Predicate filtering (method / problems / changed / pinned) keeps only matching items and opens their groups.
+  const onlyPost = flattenNav(tree, new Set(), '', (node) => node.method === 'post')
+  assert.deepEqual(onlyPost.map((r) => `${r.depth}:${r.node.label}`), ['0:Operations', '1:pets', '2:/pets', '0:Webhooks', '1:orderShipped'])
 })
 
 test('pointers find their pages', () => {

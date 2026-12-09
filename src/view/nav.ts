@@ -248,14 +248,14 @@ export function defaultExpanded(nodes: NavNode[]): Set<string> {
 }
 
 /**
- * Rows to show. With a filter, every item whose text holds all of its words shows, with the
- * groups above it open; a group whose own name matches shows all it holds.
+ * Rows to show. With a text filter or predicate, every item that matches shows with the groups
+ * above it open; with a text filter only, a group whose own name matches shows all it holds.
  */
-export function flattenNav(nodes: NavNode[], expanded: Set<string>, filter: string): NavRow[] {
+export function flattenNav(nodes: NavNode[], expanded: Set<string>, filter: string, predicate?: (node: NavNode) => boolean): NavRow[] {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
   const rows: NavRow[] = []
-  const matches = (node: NavNode) => words.every((w) => node.match.includes(w))
-  if (words.length === 0) {
+  const matchesText = (node: NavNode) => words.every((w) => node.match.includes(w))
+  if (words.length === 0 && !predicate) {
     const walk = (list: NavNode[], depth: number) => {
       for (const node of list) {
         const open = expanded.has(node.id)
@@ -268,12 +268,15 @@ export function flattenNav(nodes: NavNode[], expanded: Set<string>, filter: stri
     return rows
   }
   const visit = (node: NavNode, depth: number, out: NavRow[], parentMatched: boolean): boolean => {
-    const self = node.kind !== 'section' && matches(node)
+    const textSelf = node.kind !== 'section' && words.length > 0 && matchesText(node)
+    const predSelf = !predicate || predicate(node)
     const children = node.children ?? []
     const inner: NavRow[] = []
     let any = false
-    for (const child of children) if (visit(child, depth + 1, inner, parentMatched || self)) any = true
-    if (self || any || (parentMatched && node.kind === 'item')) {
+    for (const child of children) if (visit(child, depth + 1, inner, parentMatched || textSelf)) any = true
+    const keepLeaf = node.kind === 'item' && (words.length === 0 || textSelf || parentMatched) && predSelf
+    const keepGroup = node.kind === 'group' && !predicate && textSelf
+    if (keepLeaf || keepGroup || any) {
       out.push({ node, depth, expanded: children.length > 0, hasChildren: children.length > 0 }, ...inner)
       return true
     }

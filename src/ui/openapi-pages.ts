@@ -2,6 +2,8 @@
 // samples and examples in a sticky side column on wide tabs), and each kind of component.
 
 import { format } from '../i18n'
+import { buildComponentBrief, buildOperationsBrief } from '../spec/agent-brief'
+import { generateOperationCode, generateSchemaCode } from '../spec/codegen'
 import { familyLabel } from '../spec/detect'
 import { exampleFromSchema } from '../spec/example'
 import { operationServers, operationSecurity, requirementScheme, securitySchemes, shortSummary, summaryParts, type OpenApiModel, type Operation, type ServerInfo, type TagNode } from '../spec/openapi'
@@ -33,8 +35,9 @@ import {
   valueToText,
   type PageCtx
 } from './context'
-import { append, clickable, h, svg, type Child } from './dom'
+import { append, button, clickable, h, svg, type Child } from './dom'
 import { icons } from './icons'
+import { payloadCheckerBox, typesBox, type PayloadTarget } from './review-widgets'
 import { schemaInline, schemaTree, treeTools } from './schema-view'
 
 // Overview ------------------------------------------------------------------------------------
@@ -278,8 +281,21 @@ export function operationList(ctx: PageCtx, ops: Operation[]): HTMLElement {
 
 export function tagPage(ctx: PageCtx, model: OpenApiModel, tag: TagNode): HTMLElement {
   const page = h('div', { className: 'page' })
+  const allOps = collectTagOps(tag)
+  const titleText = tag.name === '' ? ctx.t.untagged : tag.title
   page.append(h('div', { className: 'crumbs' }, chip(ctx.t.tags)))
-  page.append(h('h1', { className: 'h' }, tag.name === '' ? ctx.t.untagged : tag.title))
+  page.append(
+    h(
+      'div',
+      { className: 'page-head-row' },
+      h('h1', { className: 'h', style: 'margin:0' }, titleText),
+      allOps.length > 0
+        ? button('tool on', [svg(icons.spark), ctx.t.copyForAgent], ctx.t.copyForAgentHint, () => {
+            ctx.copy(buildOperationsBrief(ctx.analysis, allOps, { title: titleText }))
+          })
+        : null
+    )
+  )
   if (tag.title !== tag.name && tag.name) page.append(h('div', { className: 'meta' }, h('span', { className: 'mono' }, tag.name)))
   append(page, ...describe(ctx, tag.tag))
   for (const child of tag.children) {
@@ -288,6 +304,22 @@ export function tagPage(ctx: PageCtx, model: OpenApiModel, tag: TagNode): HTMLEl
   if (tag.operations.length > 0) page.append(sectionTitle(2, ctx.t.operations, h('span', { className: 'sub' }, String(tag.operations.length))), operationList(ctx, tag.operations))
   void model
   return page
+}
+
+function collectTagOps(tag: TagNode): Operation[] {
+  const seen = new Set<string>()
+  const out: Operation[] = []
+  const walk = (node: TagNode) => {
+    for (const op of node.operations) {
+      if (!seen.has(op.key)) {
+        seen.add(op.key)
+        out.push(op)
+      }
+    }
+    for (const child of node.children) walk(child)
+  }
+  walk(tag)
+  return out
 }
 
 // Operation page ------------------------------------------------------------------------------
@@ -645,14 +677,51 @@ export function operationPage(ctx: PageCtx, model: OpenApiModel, op: Operation):
   for (const tag of op.tags) crumbs.append(clickable(chip(tag, model.badgeTags.has(tag) ? '' : 'tagchip'), () => ctx.go('tag:' + tag)))
   main.append(crumbs)
   const { title, cut } = summaryParts(op.summary)
+  const pinned = ctx.isPinned(op.key)
+  const pinBtn = button(
+    `tool${pinned ? ' on' : ''}`,
+    [svg(icons.pin), pinned ? ctx.t.pinned : null],
+    pinned ? ctx.t.unpin : ctx.t.pin,
+    () => ctx.togglePin(op.key)
+  )
+  const briefBtn = button(
+    'tool on',
+    [svg(icons.spark), ctx.t.copyForAgent],
+    ctx.t.copyForAgentHint,
+    () => ctx.copy(buildOperationsBrief(ctx.analysis, [op]))
+  )
   main.append(h('h1', { className: 'h' }, title || op.operationId || op.route))
-  main.append(h('div', { className: 'oprow' }, methodBadgeFull(op.method.toUpperCase()), routeEl(op.route), copyButton(ctx, op.route, ctx.t.copyPath)))
+  main.append(h('div', { className: 'oprow' }, methodBadgeFull(op.method.toUpperCase()), routeEl(op.route), copyButton(ctx, op.route, ctx.t.copyPath), pinBtn, briefBtn))
   const meta: Child[] = []
   if (op.operationId) meta.push(h('span', null, ctx.t.operationId + ' ', h('span', { className: 'mono' }, op.operationId)))
   if (op.deprecated) meta.push(h('span', { className: 'chip dep-chip' }, ctx.t.deprecated))
   const line = ctx.lineOf(op.loc)
   if (line) meta.push(clickable(h('a', { className: 'link' }, format(ctx.t.line, { n: line })), () => ctx.showLine(line)))
+  const probCount = ctx.problemCountFor(op.key)
+  if (probCount && probCount.errors + probCount.warnings > 0) {
+    const totalProb = probCount.errors + probCount.warnings
+    const ptr = '#' + toPointer(op.declared.path)
+    meta.push(
+      clickable(
+        h('span', { className: `chip ${probCount.errors > 0 ? 'prob-err' : 'prob-warn'}` }, svg(probCount.errors > 0 ? icons.error : icons.warning), ctx.t.pageProblems(totalProb)),
+        () => ctx.showProblemsFor(ptr)
+      )
+    )
+  }
   if (meta.length) main.append(h('div', { className: 'meta' }, ...meta))
+  const diffSum = ctx.diffSummaryFor(op.key)
+  if (diffSum) {
+    const totalDiff = diffSum.breaking + diffSum.nonBreaking + diffSum.info
+    const summaryPartsText = [ctx.t.diffChangeCount(totalDiff), diffSum.breaking > 0 ? ctx.t.diffBreakingCount(diffSum.breaking) : ''].filter(Boolean).join(' · ')
+    main.append(
+      banner(
+        diffSum.breaking > 0 ? 'error' : 'info',
+        h('b', null, summaryPartsText),
+        ' · ',
+        clickable(h('a', { className: 'link' }, ctx.t.diffOpenDiff), () => ctx.openDiff())
+      )
+    )
+  }
   if (op.deprecated) main.append(banner('warning', ctx.t.deprecated))
   // A summary the title had to shorten is shown whole, as text.
   if (title && cut) append(main, markdown(ctx, op.summary))
@@ -689,9 +758,50 @@ export function operationPage(ctx: PageCtx, model: OpenApiModel, op: Operation):
     }
   }
 
-  // The side column: samples, then the request and response examples.
+  // The side column: code samples, interactive payload check & builder, generated TypeScript/Zod types, then examples.
   if (op.scope === 'path') aside.append(samplesBox(ctx, model, op, details))
+  const apiTitle = str(own(model.info, 'title')) ?? ctx.t.appName
+  const payloadTargets: PayloadTarget[] = []
   const bodyMedia = details.body?.media ?? []
+  const reqJsonMedia = bodyMedia.find((m) => isJsonMedia(m.type) && (m.schema || m.itemSchema))
+  if (reqJsonMedia) {
+    const s = reqJsonMedia.itemSchema ?? reqJsonMedia.schema
+    if (s && !s.stop) {
+      const docEx = reqJsonMedia.examples.find((e) => e.hasValue)?.value
+      payloadTargets.push({
+        value: 'req',
+        label: ctx.t.requestBody,
+        mode: 'request',
+        schema: s.value,
+        loc: s.loc,
+        pointer: '#' + toPointer(s.loc.path),
+        line: ctx.lineOf(s.loc),
+        docExample: docEx !== undefined ? valueToText(docEx) : undefined
+      })
+    }
+  }
+  for (const r of details.responses) {
+    const m = r.media.find((x) => isJsonMedia(x.type) && (x.schema || x.itemSchema))
+    const s = m?.itemSchema ?? m?.schema
+    if (m && s && !s.stop) {
+      const docEx = m.examples.find((e) => e.hasValue)?.value
+      payloadTargets.push({
+        value: `res:${r.status}`,
+        label: `${r.status}`,
+        mode: 'response',
+        schema: s.value,
+        loc: s.loc,
+        pointer: '#' + toPointer(s.loc.path),
+        line: ctx.lineOf(s.loc),
+        docExample: docEx !== undefined ? valueToText(docEx) : undefined
+      })
+    }
+  }
+  const checker = payloadCheckerBox(ctx, `${id}#pcheck`, payloadTargets.slice(0, 8), `${op.method.toUpperCase()} ${op.route}`, apiTitle)
+  if (checker) aside.append(checker)
+  if (details.params.length > 0 || details.body || details.responses.some((r) => r.media.some((m) => m.schema || m.itemSchema))) {
+    aside.append(typesBox(ctx, `${id}#types`, op.operationId ?? `${op.method}_${op.route}`, (target) => generateOperationCode(model, ctx.refs, op, target)))
+  }
   const req = exampleBox(ctx, `${id}#reqex`, ctx.t.requestBody, bodyMedia.filter((m) => m.examples.length > 0 || isJsonMedia(m.type)).map((m) => ({ value: m.type, label: m.type, media: m, mode: 'request' as const })))
   if (req) aside.append(req)
   const responseChoices: { value: string; label: string; media: MediaView; mode: 'response' }[] = []
@@ -743,21 +853,56 @@ export function componentPage(ctx: PageCtx, model: OpenApiModel, section: string
   const main = h('div', { className: 'mainc' })
   page.append(main)
   main.append(h('div', { className: 'crumbs' }, chip(ctx.t.sections[section] ?? section)))
-  main.append(h('h1', { className: 'h mono', style: 'font-size:20px' }, name))
+  const id = 'c:' + toPointer(loc.path)
+  const pinned = ctx.isPinned(id)
+  const usedKeys = componentUsedByTitles(ctx, loc)
+  const briefBtn = button('tool on', [svg(icons.spark), ctx.t.copyForAgent], ctx.t.copyForAgentHint, () => {
+    ctx.copy(buildComponentBrief(ctx.analysis, section, name, loc, raw, usedKeys))
+  })
+  const pinBtn = button(`tool${pinned ? ' on' : ''}`, [svg(icons.pin), pinned ? ctx.t.pinned : null], pinned ? ctx.t.unpin : ctx.t.pin, () => ctx.togglePin(id))
+  main.append(h('div', { className: 'page-head-row' }, h('h1', { className: 'h mono', style: 'font-size:20px;margin:0' }, name), pinBtn, briefBtn))
   const line = ctx.lineOf(loc)
-  if (line) main.append(h('div', { className: 'meta' }, clickable(h('a', { className: 'link' }, format(ctx.t.line, { n: line })), () => ctx.showLine(line)), copyButton(ctx, '#' + toPointer(loc.path), ctx.t.copyPointer)))
+  const cMeta: Child[] = []
+  if (line) cMeta.push(clickable(h('a', { className: 'link' }, format(ctx.t.line, { n: line })), () => ctx.showLine(line)))
+  cMeta.push(copyButton(ctx, '#' + toPointer(loc.path), ctx.t.copyPointer))
+  const cProb = ctx.problemCountFor(id)
+  if (cProb && cProb.errors + cProb.warnings > 0) {
+    const ptr = '#' + toPointer(loc.path)
+    cMeta.push(
+      clickable(
+        h('span', { className: `chip ${cProb.errors > 0 ? 'prob-err' : 'prob-warn'}` }, svg(cProb.errors > 0 ? icons.error : icons.warning), ctx.t.pageProblems(cProb.errors + cProb.warnings)),
+        () => ctx.showProblemsFor(ptr)
+      )
+    )
+  }
+  main.append(h('div', { className: 'meta' }, ...cMeta))
+  const cDiff = ctx.diffSummaryFor(id)
+  if (cDiff) {
+    const totalDiff = cDiff.breaking + cDiff.nonBreaking + cDiff.info
+    const summaryPartsText = [ctx.t.diffChangeCount(totalDiff), cDiff.breaking > 0 ? ctx.t.diffBreakingCount(cDiff.breaking) : ''].filter(Boolean).join(' · ')
+    main.append(banner(cDiff.breaking > 0 ? 'error' : 'info', h('b', null, summaryPartsText), ' · ', clickable(h('a', { className: 'link' }, ctx.t.diffOpenDiff), () => ctx.openDiff())))
+  }
   const followed = ctx.refs.follow(raw, loc)
   if (followed.stop) main.append(stopNote(ctx, followed.stop))
   const value = followed.value
   const at = followed.loc
   const family = model.family
-  const id = 'c:' + toPointer(loc.path)
   switch (section) {
     case 'schemas': {
       if (isObject(value) && own(value, 'deprecated') === true) main.append(banner('warning', ctx.t.deprecated))
       const tree = schemaTree(ctx, raw, loc, id)
       main.append(h('div', { className: 'box' }, h('div', { className: 'boxhead' }, h('b', null, ctx.t.schema), h('span', { className: 'grow' }), treeTools(ctx, id, tree)), tree))
       const aside = h('div', { className: 'aside' })
+      aside.append(typesBox(ctx, `${id}#types`, name, (target) => generateSchemaCode(ctx.refs, name, raw, loc, target)))
+      const apiTitle = str(own(model.info, 'title')) ?? ctx.t.appName
+      const checker = payloadCheckerBox(
+        ctx,
+        `${id}#pcheck`,
+        [{ value: 'schema', label: name, mode: 'response', schema: raw, loc, pointer: '#' + toPointer(loc.path), line }],
+        name,
+        apiTitle
+      )
+      if (checker) aside.append(checker)
       const example = exampleFromSchema(ctx.refs, raw, loc, { mode: 'response' })
       if (example !== undefined) {
         const text = valueToText(example)
@@ -860,4 +1005,21 @@ export function sortStatuses(list: string[]): string[] {
 
 export function rootValue(ctx: PageCtx, path: string[]): unknown {
   return getAt(ctx.analysis.parsed.value, path)
+}
+
+export function componentUsedByTitles(ctx: PageCtx, loc: Loc): string[] {
+  if (loc.doc !== '') return []
+  const sources = ctx.analysis.usages.get(toPointer(loc.path)) ?? []
+  const keys = new Set<string>()
+  for (const path of sources) {
+    const key = ctx.pageOf({ doc: '', path })
+    if (key && key !== ctx.pageKey) keys.add(key)
+  }
+  const out: string[] = []
+  for (const key of keys) {
+    const info = ctx.titleOf(key)
+    if (!info) continue
+    out.push(info.method ? `${info.method.toUpperCase()} ${info.detail ?? info.title}` : info.title)
+  }
+  return out
 }
