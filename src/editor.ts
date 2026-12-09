@@ -12,7 +12,15 @@ const strings = stringsFor(locale)
 document.documentElement.lang = locale.toLowerCase().startsWith('ru') ? 'ru' : 'en'
 installStyles()
 const shell = globalThis.orca?.shell
-const app = new App({ locale, openExternal: shell ? (url) => shell.openExternal(url) : undefined }, strings)
+const files = globalThis.orca?.files
+const app = new App(
+  {
+    locale,
+    openExternal: shell ? (url) => shell.openExternal(url) : undefined,
+    saveAs: files ? (options) => files.saveAs(options) : undefined
+  },
+  strings
+)
 document.body.append(app.root)
 app.showLoading()
 

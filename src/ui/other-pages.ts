@@ -2,6 +2,8 @@
 // Overlay actions, and the page for a file that is not an API description.
 
 import { format } from '../i18n'
+import { buildAsyncOperationBrief, buildComponentBrief } from '../spec/agent-brief'
+import { generateSchemaCode } from '../spec/codegen'
 import { isRuntimeExpression, type ArazzoModel, type ArazzoWorkflow, type OverlayModel } from '../spec/arazzo'
 import { asyncSecurityItems, asyncServerList, followedSchemaWithFormat, messagePayload, replyOf, schemaWithFormat, withTraits, type AsyncApiModel, type AsyncChannel, type AsyncMessage, type AsyncOperation, type AsyncServer } from '../spec/asyncapi'
 import { familyLabel, type Detection } from '../spec/detect'
@@ -28,9 +30,10 @@ import {
   valueToText,
   type PageCtx
 } from './context'
-import { append, clickable, h, svg, type Child } from './dom'
+import { append, button, clickable, h, svg, type Child } from './dom'
 import { icons } from './icons'
-import { infoHeader, securitySchemeCard, usedBy, variablesTable } from './openapi-pages'
+import { componentUsedByTitles, infoHeader, securitySchemeCard, usedBy, variablesTable } from './openapi-pages'
+import { payloadCheckerBox, typesBox } from './review-widgets'
 import { schemaTree, treeTools } from './schema-view'
 
 function child(loc: Loc, ...segments: string[]): Loc {
@@ -232,13 +235,16 @@ export function asyncOperationPage(ctx: PageCtx, model: AsyncApiModel, op: Async
   page.append(crumbs)
   page.append(h('h1', { className: 'h' }, op.title || op.id))
   const channelLabel = op.channel?.address ?? op.channel?.id ?? op.channelRef ?? ''
+  const pinned = ctx.isPinned(op.key)
   page.append(
     h(
       'div',
       { className: 'oprow' },
       methodBadgeFull((ctx.t.actionNames[op.action] ?? op.action).toUpperCase()),
       op.channel ? clickable(routeEl(channelLabel), () => ctx.go(op.channel!.key)) : routeEl(channelLabel),
-      channelLabel ? copyButton(ctx, channelLabel, ctx.t.copyPath) : null
+      channelLabel ? copyButton(ctx, channelLabel, ctx.t.copyPath) : null,
+      button(`tool${pinned ? ' on' : ''}`, [svg(icons.pin), pinned ? ctx.t.pinned : null], pinned ? ctx.t.unpin : ctx.t.pin, () => ctx.togglePin(op.key)),
+      button('tool on', [svg(icons.spark), ctx.t.copyForAgent], ctx.t.copyForAgentHint, () => ctx.copy(buildAsyncOperationBrief(ctx.analysis, op)))
     )
   )
   const meta: Child[] = [h('span', null, 'id ', h('span', { className: 'mono' }, op.id))]
@@ -371,10 +377,20 @@ function sourceView(ctx: PageCtx, raw: unknown, loc: Loc, tools: HTMLElement): H
 
 export function asyncComponentPage(ctx: PageCtx, model: AsyncApiModel, section: string, name: string, loc: Loc, raw: unknown): HTMLElement {
   const page = h('div', { className: 'page' })
-  page.append(h('div', { className: 'crumbs' }, chip(ctx.t.sections[section] ?? section)), h('h1', { className: 'h mono', style: 'font-size:20px' }, name))
+  const id = 'c:' + toPointer(loc.path)
+  const pinned = ctx.isPinned(id)
+  page.append(h('div', { className: 'crumbs' }, chip(ctx.t.sections[section] ?? section)))
+  page.append(
+    h(
+      'div',
+      { className: 'page-head-row' },
+      h('h1', { className: 'h mono', style: 'font-size:20px;margin:0' }, name),
+      button(`tool${pinned ? ' on' : ''}`, [svg(icons.pin), pinned ? ctx.t.pinned : null], pinned ? ctx.t.unpin : ctx.t.pin, () => ctx.togglePin(id)),
+      button('tool on', [svg(icons.spark), ctx.t.copyForAgent], ctx.t.copyForAgentHint, () => ctx.copy(buildComponentBrief(ctx.analysis, section, name, loc, raw, componentUsedByTitles(ctx, loc))))
+    )
+  )
   const line = ctx.lineOf(loc)
   if (line) page.append(h('div', { className: 'meta' }, clickable(h('a', { className: 'link' }, format(ctx.t.line, { n: line })), () => ctx.showLine(line)), copyButton(ctx, '#' + toPointer(loc.path), ctx.t.copyPointer)))
-  const id = 'c:' + toPointer(loc.path)
   const followed = ctx.refs.follow(raw, loc)
   const multi = section === 'schemas' && model.family === 'asyncapi3' ? schemaWithFormat(followed.value, followed.loc) : undefined
   if (multi) {
@@ -388,9 +404,14 @@ export function asyncComponentPage(ctx: PageCtx, model: AsyncApiModel, section: 
       body.append(tree)
     }
     page.append(h('div', { className: 'box' }, h('div', { className: 'boxhead' }, h('b', null, ctx.t.schema), h('span', { className: 'grow' }), tools), body))
+    if (!multi.source) page.append(typesBox(ctx, `${id}#types`, name, (target) => generateSchemaCode(ctx.refs, name, multi.value, multi.loc, target)))
   } else if (section === 'schemas') {
     const tree = schemaTree(ctx, raw, loc, id)
     page.append(h('div', { className: 'box' }, h('div', { className: 'boxhead' }, h('b', null, ctx.t.schema), h('span', { className: 'grow' }), treeTools(ctx, id, tree)), tree))
+    page.append(typesBox(ctx, `${id}#types`, name, (target) => generateSchemaCode(ctx.refs, name, raw, loc, target)))
+    const apiTitle = str(own(model.info, 'title')) ?? ctx.t.appName
+    const checker = payloadCheckerBox(ctx, `${id}#pcheck`, [{ value: 'schema', label: name, mode: 'response', schema: raw, loc, pointer: '#' + toPointer(loc.path), line }], name, apiTitle)
+    if (checker) page.append(checker)
   } else if (section === 'messages' || section === 'messageTraits') {
     const value = isObject(followed.value) ? (section === 'messages' ? withTraits(ctx.refs, followed.value, followed.loc, model.family) : followed.value) : {}
     page.append(messageBox(ctx, model, { key: id, name, value, loc: followed.loc, ref: followed.via[0], stop: followed.stop }, id))

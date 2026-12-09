@@ -295,6 +295,8 @@ components:
   // Every key of the English table has a Russian one of the same kind.
   for (const key of Object.keys(en) as (keyof typeof en)[]) assert.equal(typeof ru[key], typeof en[key], key)
   for (const rule of Object.keys(en.messagesByRule)) assert.ok(rule in ru.messagesByRule, rule)
+  for (const kind of Object.keys(en.diffChanges)) assert.ok(kind in ru.diffChanges, kind)
+  for (const kind of Object.keys(en.payloadIssues)) assert.ok(kind in ru.payloadIssues, kind)
 })
 
 test('an enum of 50,000 values is checked for repeats in one pass', () => {
@@ -309,4 +311,111 @@ test('an enum of 50,000 values is checked for repeats in one pass', () => {
   assert.ok(ms < 1500, `${ms.toFixed(0)} ms`)
   const repeats = a.problems.filter((p) => p.rule === 'invalid-enum')
   assert.deepEqual(repeats.map((p) => [p.path.at(-1), p.params.type]), [['50000', 'unique']])
+})
+
+test('default and example values are checked against enum, const and bounds', () => {
+  const a = analyze(`openapi: 3.1.0
+info: { title: T, version: '1' }
+paths: {}
+components:
+  schemas:
+    Bounded:
+      type: object
+      properties:
+        n: { type: integer, minimum: 1, maximum: 10, default: 0, example: 25 }
+        s: { type: string, minLength: 3, pattern: '^[a-z]+$', default: ab, examples: ['123', 'abc'] }
+        role: { type: string, enum: [admin, user], example: guest }
+        tag: { type: string, const: v1, default: v2 }
+        list: { type: array, minItems: 2, uniqueItems: true, default: [a], example: [x, x] }
+`)
+  const rules = a.problems.map((p) => `${p.rule}:${p.path.slice(-2).join('/')}`)
+  assert.ok(rules.includes('default-constraint:n/default'))
+  assert.ok(rules.includes('example-constraint:n/example'))
+  assert.ok(rules.includes('default-constraint:s/default'))
+  assert.ok(rules.includes('example-constraint:examples/0'))
+  assert.ok(!rules.includes('example-constraint:examples/1'))
+  assert.ok(rules.includes('enum-example:role/example'))
+  assert.ok(rules.includes('default-constraint:tag/default'))
+  assert.ok(rules.includes('default-constraint:list/default'))
+  assert.ok(rules.includes('example-constraint:list/example'))
+})
+
+test('OpenAPI 3.1+ $ref siblings are checked against the target for contradictions and values', () => {
+  const a = analyze(`openapi: 3.1.0
+info: { title: T, version: '1' }
+paths: {}
+components:
+  schemas:
+    Code: { type: string, enum: [a, b], minLength: 1 }
+    Num: { type: integer, minimum: 10 }
+    Use:
+      type: object
+      properties:
+        badType: { $ref: '#/components/schemas/Code', type: integer }
+        badEnum: { $ref: '#/components/schemas/Code', enum: [c, d] }
+        badDefault: { $ref: '#/components/schemas/Code', default: z }
+        badExample: { $ref: '#/components/schemas/Num', example: 2 }
+        badBound: { $ref: '#/components/schemas/Num', maximum: 5 }
+        okRef: { $ref: '#/components/schemas/Code', default: a, example: b }
+`)
+  const rules = a.problems.map((p) => `${p.rule}:${p.path.slice(-2).join('/')}`)
+  assert.ok(rules.includes('contradictory-schema:badType/type'))
+  assert.ok(rules.includes('contradictory-schema:badEnum/enum'))
+  assert.ok(rules.includes('enum-default:badDefault/default'))
+  assert.ok(rules.includes('example-constraint:badExample/example'))
+  assert.ok(rules.includes('min-max:badBound/maximum'))
+  assert.ok(!rules.some((r) => r.includes('okRef')))
+})
+
+test('components.responses links, AsyncAPI securityScheme $refs, 3.2 security URI targets and x-webhooks default response', () => {
+  const oa = analyze(`openapi: 3.2.0
+info: { title: T, version: '1' }
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      security:
+        - '#/components/schemas/Pet': []
+        - '#/components/securitySchemes/Auth': []
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+x-webhooks:
+  hook:
+    post:
+      responses:
+        default: { $ref: '#/components/responses/HookDefault' }
+components:
+  schemas:
+    Pet: { type: object }
+  securitySchemes:
+    Auth: { type: http, scheme: bearer }
+  responses:
+    Ok:
+      description: ok
+      links:
+        next: { operationId: doesNotExist }
+    HookDefault:
+      description: default hook response
+`)
+  const oaRules = oa.problems.map((p) => `${p.rule}:${p.path.join('/')}`)
+  assert.ok(oaRules.includes('link-operation:components/responses/Ok/links/next/operationId'))
+  assert.ok(oaRules.includes('invalid-security-target:paths//pets/get/security/0/#/components/schemas/Pet'))
+  assert.ok(!oaRules.some((r) => r.includes('HookDefault')))
+  assert.ok(oa.usages.has('/components/responses/HookDefault'))
+
+  const aa = analyze(`asyncapi: 3.0.0
+info: { title: T, version: '1.0.0' }
+channels:
+  c: { address: c }
+operations:
+  o: { action: receive, channel: { $ref: '#/channels/c' } }
+components:
+  securitySchemes:
+    Real: { type: userPassword }
+    Alias: { $ref: '#/components/securitySchemes/Real' }
+    Broken: { $ref: '#/components/securitySchemes/Missing' }
+`)
+  const aaRules = aa.problems.map((p) => `${p.rule}:${p.path.join('/')}`)
+  assert.ok(aaRules.includes('unresolved-ref:components/securitySchemes/Broken/$ref'))
+  assert.ok(aa.usages.has('/components/securitySchemes/Real'))
 })

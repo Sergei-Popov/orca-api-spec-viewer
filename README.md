@@ -33,11 +33,38 @@ Kubernetes manifest, a `package.json`, a Swagger 1.x file, and so on).
 - **Overview:** title, version, summary and description, contact, licence, terms, external
   docs, servers with their variables, security schemes with OAuth flows and scopes, tags with
   operation counts.
-- **Sidebar:** operations by tag (or by `x-tagGroups`), webhooks, and every kind of component;
-  for AsyncAPI, operations, channels, servers and messages; for Arazzo, workflows and steps. Method
-  badges in colours that read in light and dark themes, deprecated operations struck through, a
-  filter, a switch between summaries and paths, and keyboard navigation. Back and forward
-  (⌘[ / ⌘], Alt+← / Alt+→, mouse buttons) remember where you were on each page.
+- **Sidebar & review filters:** operations by tag (or by `x-tagGroups`), webhooks, and every kind
+  of component; for AsyncAPI, operations, channels, servers and messages; for Arazzo, workflows and
+  steps. Method badges in colours that read in light and dark themes, deprecated operations struck
+  through, a text filter, HTTP method filter, quick review chips (**Problems**, **Changed**,
+  **Pinned**, **Deprecated**), per-item problem dots and diff badges (`+` / `~` / `!`), a switch
+  between summaries and paths, and keyboard navigation. Back and forward (⌘[ / ⌘], Alt+← / Alt+→,
+  mouse buttons) remember where you were on each page.
+- **Brief for AI agent (copy & save `.md`):** one-click **For agent** buttons on operations, tags,
+  components, problems, diff reviews and payload bug reports, plus a toolbar **For agent** dialog
+  to assemble a self-contained Markdown contract slice for Orca's coding agents. Pick the current
+  page, **pinned endpoints** (pin multiple operations/schemas straight from the sidebar or page
+  headers), **changed endpoints** (diff + full contracts), or **visible problems** (with line
+  numbers, JSON pointers and source excerpts). Local `$ref` schemas are emitted once as
+  deduplicated TypeScript definitions within a strict size budget. Copy to clipboard or export with
+  **Save .md…** (`orca.files.saveAs`).
+- **Live Contract Diff & Breaking Changes:** snapshots the version that opened in the tab so live
+  edits (yours or an Orca coding agent's) immediately surface semantic **Breaking**, **Non-breaking**
+  and **Info** changes across OpenAPI 3.x, Swagger 2.0 and AsyncAPI 2/3 — accounting for request vs
+  response direction (new required request fields, removed response fields, narrowed enums, type and
+  nullability changes, tightened bounds, removed parameters or media types, added auth). Also lets
+  you **Compare with file…** against any other YAML/JSON spec, reset the baseline, jump to changed
+  lines/pages, and copy or save a diff review brief for an agent.
+- **Interactive Payload Builder & Offline Validator:** on every operation and schema page, generate
+  **Minimal** (required fields only), **Full**, **Edge** (nulls and boundary values), `oneOf`/`anyOf`
+  variant or spec-defined JSON examples, or paste any captured JSON/JSONC request or response
+  payload to validate offline against the schema (types, required, `additionalProperties`, bounds,
+  patterns, formats, `allOf`/`oneOf`/`anyOf`/`not`/`if`/`then`/`else`, `readOnly`/`writeOnly`).
+  When violations are found, click **Copy bug report for agent** (or save `.md`) to export exact
+  JSONPath mismatches, the observed payload and the expected TypeScript contract.
+- **TypeScript & Zod code generation:** ready-to-paste **TypeScript** interfaces/types and **Zod**
+  schemas (with transitive `$ref` declarations and `z.lazy` recursion handling) for any operation
+  (params, request body, responses) or component schema, with clipboard copy and **Save .ts…**.
 - **Search (⌘F or Ctrl+F):** across paths, operationIds, summaries, descriptions, tags,
   component and property names, channels, messages and workflows, with highlighted matches. It
   lists the best 200 matches and says how many there are in all.
@@ -128,21 +155,15 @@ Kubernetes manifest, a `package.json`, a Swagger 1.x file, and so on).
   `file`, and a urlencoded one sends no body. OpenAPI 3.0 bodies on GET, HEAD and DELETE are left
   out, since the specification has consumers ignore them. File parts use `file.bin` (curl,
   Python, HTTPie) and a file `<input>` (JavaScript) as stand-ins, and the samples say so.
-- **Checks not made yet:**
-  - `example` and `default` values are checked against `type` only, not against `enum` or
-    bounds;
-  - in OpenAPI 3.1, a `$ref`'s sibling `example` or `default` is not checked against the target,
-    and a sibling `enum` or `type` that leaves no valid value is not reported;
-  - links in `components.responses` are not checked for a missing `operationId`;
-  - AsyncAPI `components.securitySchemes` entries that are `$ref`s are neither checked nor
-    counted as uses;
-  - an OpenAPI 3.2 security requirement that names another kind of object by URI is accepted.
-
-  In `x-` extensions and AsyncAPI bindings, a `$ref` under a property named `default`, `enum`,
-  `example` or `const` is read as data. So an `x-webhooks` `responses.default` reference does not
-  count as a use.
-- **Composition rows:** a schema with both `allOf` and `oneOf` shows only the `oneOf` variants as
-  its type. In a multipart body, a file property inside `allOf` or `oneOf` is sent as text.
+- **Schema & reference checks:** `default`, `example` and `examples` are checked against `type`,
+  `enum`, `const` and numeric/string/array/object bounds; OpenAPI 3.1+ `$ref` siblings are checked
+  against their resolved local target for contradictory `type`, `enum` or bounds as well as sibling
+  `default`/`example` values; links inside `components.responses`, AsyncAPI `$ref` security schemes
+  and OpenAPI 3.2 security requirement URI targets are validated.
+- **Known limits on edge cases:**
+  - in `x-` extensions and AsyncAPI bindings, a `$ref` under a property named `default` (outside
+    `responses`), `enum`, `example` or `const` is read as data;
+  - in a multipart body, a file property inside `allOf` or `oneOf` is sent as text.
 - **`$ref` siblings** (OpenAPI 3.1+): bounds, `enum`, `type`, `required` and `properties` are
   combined with the target's; for other keywords both have, such as `pattern` or `format`, both
   apply and the target's is shown.
@@ -189,7 +210,8 @@ orca plugin shot local.api-spec-viewer --editor test-files/bookshelf.openapi.yam
 - `src/editor.ts` — the custom editor entry: text document → `App`.
 - `src/parse/` — JSON and JSONC (own parser) and YAML (vendored `yaml`) with line positions.
 - `src/spec/` — version detection, references, and the OpenAPI, AsyncAPI, Arazzo and Overlay
-  models; generated examples and code samples.
+  models; generated examples, offline payload validation, TypeScript/Zod codegen, semantic contract
+  diff, agent Markdown briefs and code samples.
 - `src/lint/` — the problems engine: per-version structure tables, schema checks and semantic
   rules.
 - `src/markdown/` — a small CommonMark and GFM renderer that drops raw HTML and builds DOM nodes,

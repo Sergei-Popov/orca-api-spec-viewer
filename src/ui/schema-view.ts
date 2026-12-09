@@ -90,22 +90,37 @@ const MAX_VARIANTS = 4
  * flag beside it says so too).
  */
 function compositionText(ctx: PageCtx, schema: Record<string, unknown>, loc: Loc, depth: number): string {
-  for (const key of ['oneOf', 'anyOf', 'allOf'] as const) {
+  const formatList = (key: 'oneOf' | 'anyOf' | 'allOf'): { text: string; count: number; hasNull: boolean } | null => {
     const list = own(schema, key)
-    if (!Array.isArray(list) || list.length === 0) continue
+    if (!Array.isArray(list) || list.length === 0) return null
     const names: string[] = []
     list.forEach((variant, index) => {
       const r = refOf(variant)
       const text = r ? refName(r.ref) : typeText(ctx, variant, child(loc, key, String(index)), depth + 1)
       if (text && !names.includes(text)) names.push(text)
     })
-    if (names.length === 0) continue
+    if (names.length === 0) return null
     const shown = names.length > MAX_VARIANTS ? [...names.slice(0, MAX_VARIANTS), '…'] : names
-    let text = shown.join(key === 'allOf' ? ' & ' : ' | ')
-    if (own(schema, 'nullable') === true && !names.includes('null')) text = key === 'allOf' && shown.length > 1 ? `(${text}) | null` : `${text} | null`
-    return text
+    return { text: shown.join(key === 'allOf' ? ' & ' : ' | '), count: shown.length, hasNull: names.includes('null') }
   }
-  return ''
+  const union = formatList('oneOf') ?? formatList('anyOf')
+  const allOf = formatList('allOf')
+  let text = ''
+  let hasNull = false
+  let needsParensForNull = false
+  if (allOf && union) {
+    text = `${allOf.text} & (${union.text})`
+    needsParensForNull = true
+  } else if (union) {
+    text = union.text
+    hasNull = union.hasNull
+  } else if (allOf) {
+    text = allOf.text
+    hasNull = allOf.hasNull
+    needsParensForNull = allOf.count > 1
+  } else return ''
+  if (own(schema, 'nullable') === true && !hasNull) text = needsParensForNull ? `(${text}) | null` : `${text} | null`
+  return text
 }
 
 export function constraintText(c: Constraint, words: Strings['constraintWords']): string {

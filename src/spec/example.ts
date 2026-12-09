@@ -7,11 +7,42 @@ import type { Loc, Refs } from './refs'
 import { schemaTypes } from './schema'
 import { jsonText } from './json-text'
 
+export type ExampleStrategy = 'standard' | 'minimal' | 'full' | 'edge'
+
 export interface ExampleOptions {
   /** Requests leave out `readOnly` properties, responses `writeOnly` ones. */
   mode: 'request' | 'response'
+  strategy?: ExampleStrategy
+  /** When the root schema has `oneOf` or `anyOf`, which branch to generate. */
+  variantIndex?: number
   maxDepth?: number
   maxNodes?: number
+}
+
+export interface SchemaVariant {
+  index: number
+  label: string
+}
+
+/** Named variants of a root `oneOf` or `anyOf` schema, for the interactive example builder. */
+export function schemaVariants(refs: Refs, raw: unknown, loc: Loc): SchemaVariant[] {
+  const followed = refs.follow(raw, loc)
+  if (followed.stop || followed.cycle || !isObject(followed.value)) return []
+  const schema = followed.value
+  const key = Array.isArray(own(schema, 'oneOf')) ? 'oneOf' : Array.isArray(own(schema, 'anyOf')) ? 'anyOf' : null
+  if (!key) return []
+  const list = own(schema, key) as unknown[]
+  if (list.length <= 1) return []
+  const disc = own(schema, 'discriminator')
+  const mapping = isObject(disc) && isObject(own(disc, 'mapping')) ? (own(disc, 'mapping') as Record<string, unknown>) : {}
+  return list.map((item, index) => {
+    const ref = isObject(item) && typeof item.$ref === 'string' ? item.$ref : undefined
+    const mapped = ref ? Object.keys(mapping).find((k) => mapping[k] === ref) : undefined
+    const inner = refs.follow(item, { ...followed.loc, path: [...followed.loc.path, key, String(index)] })
+    const title = isObject(inner.value) && typeof inner.value.title === 'string' ? inner.value.title : undefined
+    const refShort = ref ? ref.split('/').pop() : undefined
+    return { index, label: mapped ?? title ?? refShort ?? `#${index + 1}` }
+  })
 }
 
 const FORMATS: Record<string, unknown> = {
@@ -50,7 +81,15 @@ export function placeholderUuid(n: number): string {
 }
 
 export function exampleFromSchema(refs: Refs, schema: unknown, loc: Loc, options: ExampleOptions): unknown {
-  const state = { nodes: 0, maxNodes: options.maxNodes ?? 2000, maxDepth: options.maxDepth ?? 10, mode: options.mode, uuids: 0 }
+  const state: State = {
+    nodes: 0,
+    maxNodes: options.maxNodes ?? 2000,
+    maxDepth: options.maxDepth ?? 10,
+    mode: options.mode,
+    strategy: options.strategy ?? 'standard',
+    variantIndex: options.variantIndex ?? 0,
+    uuids: 0
+  }
   return build(refs, schema, loc, state, 0, new Set())
 }
 
@@ -59,6 +98,8 @@ interface State {
   maxNodes: number
   maxDepth: number
   mode: 'request' | 'response'
+  strategy: ExampleStrategy
+  variantIndex: number
   /** Placeholder UUIDs given out so far. */
   uuids: number
 }
@@ -80,13 +121,19 @@ function build(refs: Refs, raw: unknown, loc: Loc, state: State, depth: number, 
   const at = followed.loc
   const sub = (value: unknown, ...segments: string[]) => build(refs, value, { ...at, path: [...at.path, ...segments] }, state, depth + 1, seen)
 
-  if (Object.prototype.hasOwnProperty.call(schema, 'example')) return own(schema, 'example')
-  const examples = own(schema, 'examples')
-  if (Array.isArray(examples) && examples.length > 0) return examples[0]
+  const useExplicitExample = state.strategy === 'standard' || (!isObject(own(schema, 'properties')) && !Array.isArray(own(schema, 'allOf')) && !Array.isArray(own(schema, 'oneOf')) && !Array.isArray(own(schema, 'anyOf')) && state.strategy !== 'edge')
+  if (useExplicitExample) {
+    if (Object.prototype.hasOwnProperty.call(schema, 'example')) return own(schema, 'example')
+    const examples = own(schema, 'examples')
+    if (Array.isArray(examples) && examples.length > 0) return examples[0]
+  }
   if (Object.prototype.hasOwnProperty.call(schema, 'const')) return own(schema, 'const')
-  if (Object.prototype.hasOwnProperty.call(schema, 'default')) return own(schema, 'default')
+  if (state.strategy !== 'edge' && Object.prototype.hasOwnProperty.call(schema, 'default')) return own(schema, 'default')
   const enumValues = own(schema, 'enum')
-  if (Array.isArray(enumValues) && enumValues.length > 0) return enumValues.find((v) => v !== null) ?? enumValues[0]
+  if (Array.isArray(enumValues) && enumValues.length > 0) {
+    if (state.strategy === 'edge') return enumValues[enumValues.length - 1]
+    return enumValues.find((v) => v !== null) ?? enumValues[0]
+  }
 
   const allOf = own(schema, 'allOf')
   if (Array.isArray(allOf)) {
@@ -104,11 +151,12 @@ function build(refs: Refs, raw: unknown, loc: Loc, state: State, depth: number, 
   for (const key of ['oneOf', 'anyOf'] as const) {
     const list = own(schema, key)
     if (Array.isArray(list) && list.length > 0) {
-      let value = sub(list[0], key, '0')
+      const idx = depth === 0 && state.variantIndex >= 0 && state.variantIndex < list.length ? state.variantIndex : 0
+      let value = sub(list[idx], key, String(idx))
       const discriminator = own(schema, 'discriminator')
       if (isObject(value) && isObject(discriminator) && typeof discriminator.propertyName === 'string') {
         const mapping = isObject(discriminator.mapping) ? discriminator.mapping : {}
-        const ref = isObject(list[0]) && typeof list[0].$ref === 'string' ? list[0].$ref : undefined
+        const ref = isObject(list[idx]) && typeof list[idx].$ref === 'string' ? list[idx].$ref : undefined
         const name = Object.keys(mapping).find((k) => mapping[k] === ref) ?? (ref ? ref.split('/').pop() : undefined)
         // A copy: the value may be the document's own example object.
         if (name && !Object.prototype.hasOwnProperty.call(value, discriminator.propertyName)) value = { ...value, [discriminator.propertyName]: name }
@@ -123,13 +171,16 @@ function build(refs: Refs, raw: unknown, loc: Loc, state: State, depth: number, 
   }
 
   const types = schemaTypes(schema)
+  if (state.strategy === 'edge' && depth > 0 && (types.includes('null') || own(schema, 'nullable') === true)) return null
   const type = types.find((t) => t !== 'null') ?? (types.includes('null') ? 'null' : undefined)
   switch (type) {
     case 'object': {
       const out: Record<string, unknown> = {}
       const props = own(schema, 'properties')
+      const reqList = Array.isArray(own(schema, 'required')) ? new Set((own(schema, 'required') as unknown[]).filter((r): r is string => typeof r === 'string')) : null
       if (isObject(props)) {
         for (const name of Object.keys(props)) {
+          if (state.strategy === 'minimal' && (!reqList || !reqList.has(name))) continue
           const prop = refs.follow(props[name], { ...at, path: [...at.path, 'properties', name] }).value
           if (isObject(prop)) {
             if (state.mode === 'request' && prop.readOnly === true) continue
@@ -140,7 +191,7 @@ function build(refs: Refs, raw: unknown, loc: Loc, state: State, depth: number, 
         }
       }
       const additional = own(schema, 'additionalProperties')
-      if (Object.keys(out).length === 0 && isObject(additional)) {
+      if (Object.keys(out).length === 0 && isObject(additional) && state.strategy !== 'minimal') {
         const value = sub(additional, 'additionalProperties')
         out.key = value === undefined ? 'value' : value
       }
@@ -151,10 +202,12 @@ function build(refs: Refs, raw: unknown, loc: Loc, state: State, depth: number, 
       if (Array.isArray(prefix)) return prefix.map((item, index) => sub(item, 'prefixItems', String(index))).filter((v) => v !== undefined)
       const items = own(schema, 'items')
       if (items === undefined) return []
+      const minRaw = typeof own(schema, 'minItems') === 'number' ? Math.max(0, Math.min(own(schema, 'minItems') as number, 3)) : undefined
+      if ((state.strategy === 'minimal' || state.strategy === 'edge') && (minRaw === undefined || minRaw === 0)) return []
       const value = sub(items, 'items')
       if (value === undefined) return []
-      const min = typeof own(schema, 'minItems') === 'number' ? Math.min(own(schema, 'minItems') as number, 3) : 1
-      return Array.from({ length: Math.max(1, min) }, () => value)
+      const count = minRaw !== undefined ? Math.max(state.strategy === 'standard' || state.strategy === 'full' ? 1 : 0, minRaw) : 1
+      return Array.from({ length: count }, () => value)
     }
     case 'string':
       return stringExample(schema, state)
@@ -162,7 +215,7 @@ function build(refs: Refs, raw: unknown, loc: Loc, state: State, depth: number, 
     case 'number':
       return numberExample(schema, type === 'integer')
     case 'boolean':
-      return true
+      return state.strategy === 'edge' ? false : true
     case 'null':
       return null
     case 'file':
@@ -178,6 +231,10 @@ function stringExample(schema: Record<string, unknown>, state: State): string {
   if (typeof format === 'string' && Object.prototype.hasOwnProperty.call(FORMATS, format)) return FORMATS[format] as string
   const min = typeof own(schema, 'minLength') === 'number' ? (own(schema, 'minLength') as number) : 0
   const max = typeof own(schema, 'maxLength') === 'number' ? (own(schema, 'maxLength') as number) : Infinity
+  if (state.strategy === 'edge') {
+    if (min > 0) return 'a'.repeat(Math.min(min, 256))
+    return ''
+  }
   let text = 'string'
   if (text.length < min) text = text.padEnd(Math.min(min, 256), 'x')
   if (text.length > max) text = text.slice(0, Math.max(0, max))

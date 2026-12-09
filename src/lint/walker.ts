@@ -58,6 +58,8 @@ export interface WalkContext {
   required?: { schema: object; path: string[]; name: string }[]
   /** The `allOf` parts seen: the schemas themselves, and the references to others. */
   allOfParts?: { schemas: Set<object>; refs: { ref: string; at: string[] }[] }
+  /** OpenAPI 3.1+ `$ref` schemas with sibling constraints or values, checked after the walk. */
+  refSiblings?: { schema: Record<string, unknown>; ref: string; path: string[]; level: number }[]
   /**
    * Parts no table describes, where a `$ref` still counts as a use of what it names: `x-…`
    * extensions (such as Redoc's `x-webhooks`) and AsyncAPI bindings. A binding's `$ref`s are

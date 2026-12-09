@@ -127,6 +127,8 @@ const DATA_KEYS = new Set(['example', 'default', 'enum', 'const'])
 function isData(key: string, value: unknown, objectKey: string, parentKey: string): boolean {
   // In a map of Example Objects every key is a name (`default` included).
   if (objectKey === 'examples') return false
+  // In a Responses Object (e.g. inside `x-webhooks`), `default` is the default response, not data.
+  if (objectKey === 'responses' && key === 'default') return false
   if (DATA_KEYS.has(key)) return true
   if (key === 'examples') return Array.isArray(value)
   return key === 'value' && parentKey === 'examples'
@@ -276,6 +278,7 @@ export function checkOpenApi(ctx: WalkContext, refs: Refs, model: OpenApiModel):
   }
 
   // Security requirements name defined schemes (in 3.2, by name or by URI).
+  const definedSchemes = getAt(model.root, model.family === 'swagger2' ? ['securityDefinitions'] : ['components', 'securitySchemes'])
   const checkRequirements = (list: unknown, base: Path) => {
     if (!Array.isArray(list)) return
     list.forEach((req, index) => {
@@ -284,6 +287,12 @@ export function checkOpenApi(ctx: WalkContext, refs: Refs, model: OpenApiModel):
         const scheme = requirementScheme(model, refs, name)
         if (scheme.kind === 'missing') ctx.problems.error('unknown-security-scheme', [...base, String(index), name], { name })
         else if (scheme.kind === 'external') ctx.problems.info('external-ref', [...base, String(index), name], { file: scheme.file, count: 1 })
+        else if (model.family === 'openapi32' && !(isObject(definedSchemes) && Object.prototype.hasOwnProperty.call(definedSchemes, name))) {
+          const target = refs.follow(scheme.value, scheme.loc)
+          if (!isSecuritySchemeTarget(target.loc.path, target.value)) {
+            ctx.problems.error('invalid-security-target', [...base, String(index), name], { name, target: '#' + toPointer(scheme.loc.path) })
+          }
+        }
       }
     })
   }
@@ -358,6 +367,15 @@ export function checkOpenApi(ctx: WalkContext, refs: Refs, model: OpenApiModel):
     }
     const links = getAt(model.root, ['components', 'links'])
     if (isObject(links)) for (const name of Object.keys(links)) if (!refOf(links[name])) checkLink(links[name], ['components', 'links', name])
+    const compResponses = getAt(model.root, ['components', 'responses'])
+    if (isObject(compResponses)) {
+      for (const rName of Object.keys(compResponses)) {
+        const response = refOf(compResponses[rName]) ? null : compResponses[rName]
+        const responseLinks = isObject(response) ? own(response, 'links') : undefined
+        if (!isObject(responseLinks)) continue
+        for (const name of Object.keys(responseLinks)) checkLink(responseLinks[name], ['components', 'responses', rName, 'links', name])
+      }
+    }
     for (const op of all) {
       const responses = own(op.op, 'responses')
       if (!isObject(responses)) continue
@@ -369,6 +387,16 @@ export function checkOpenApi(ctx: WalkContext, refs: Refs, model: OpenApiModel):
       }
     }
   }
+}
+
+const SECURITY_SCHEME_TYPES = new Set(['apiKey', 'http', 'mutualTLS', 'oauth2', 'openIdConnect'])
+
+function isSecuritySchemeTarget(path: readonly string[], value: unknown): boolean {
+  if (!isObject(value)) return false
+  if (path.length === 3 && path[0] === 'components' && path[1] === 'securitySchemes') return true
+  if (path[0] === 'components' && path[1] !== 'securitySchemes') return false
+  const t = own(value, 'type')
+  return typeof t === 'string' && SECURITY_SCHEME_TYPES.has(t)
 }
 
 export function openApiComponentSections(model: OpenApiModel): { base: Path }[] {
