@@ -7,6 +7,8 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-10
+
 ### Changed
 
 - Updated store cover and screenshots (`images/`) to showcase Agent Briefs, live Contract Diff &
