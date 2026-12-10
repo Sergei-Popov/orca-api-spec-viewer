@@ -15,28 +15,28 @@
   "icon": "images/icon.png",
   "cover": {
     "path": "images/cover.png",
-    "alt": "The Bookshelf API's 10 operations by tag with coloured method badges, beside Add a book, POST /books, and its request body."
+    "alt": "The Bookshelf API's 10 operations with method filter, beside Add a book, POST /books, For agent button and its request body."
   },
   "screenshots": [
     {
-      "path": "images/shot-1-problems.png",
-      "alt": "A draft spec's 4 errors and 1 warning, each with its line and column, and the source at line 207: a duplicate operationId."
+      "path": "images/shot-1-agent-brief.png",
+      "alt": "Brief for AI agent dialog with Markdown preview for POST /books, TypeScript and curl toggles, Copy Markdown and Save .md."
     },
     {
-      "path": "images/shot-2-operation.png",
-      "alt": "Add a book's code samples: a curl POST to /v2/books built from the examples, with JavaScript, Python and HTTPie tabs to copy."
+      "path": "images/shot-2-diff.png",
+      "alt": "Contract Diff comparing draft 2.5.0 against bookshelf.openapi.yaml: 2 breaking and 9 compatible changes, with line links."
     },
     {
-      "path": "images/shot-3-schema.png",
-      "alt": "The Book schema as a tree, its nested shelf open: each field's type, format, required and read-only flags, and examples."
+      "path": "images/shot-3-body-check.png",
+      "alt": "Payload check & builder on POST /books: Minimal, Full and Edge builders, 4 contract errors and Copy bug report for agent."
     },
     {
-      "path": "images/shot-4-asyncapi.png",
-      "alt": "Greenhouse Sensors, AsyncAPI 3.0.0: Open or close the vents sends a Vent command; its Alert reply comes on greenhouse/alerts."
+      "path": "images/shot-4-types.png",
+      "alt": "Types & schemas on Book: generated TypeScript interfaces with transitive refs, Zod tab, Save .ts and Copy code buttons."
     },
     {
-      "path": "images/shot-5-arazzo.png",
-      "alt": "Borrow a book in 3 steps: findBook, borrow and confirm, each naming the operation it calls. Shown in Orca's light theme."
+      "path": "images/shot-5-problems.png",
+      "alt": "Draft spec with 4 errors and 1 warning, sidebar dots, line 207 in source and For agent export. Shown in Orca's light theme."
     }
   ],
   "engines": {

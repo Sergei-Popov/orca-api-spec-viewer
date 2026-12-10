@@ -7,14 +7,14 @@
   "icon": "images/icon.png",
   "cover": {
     "out": "images/cover.png",
-    "alt": "The Bookshelf API's 10 operations by tag with coloured method badges, beside Add a book, POST /books, and its request body.",
-    "tagline": "Browse and check OpenAPI and AsyncAPI files, offline.",
+    "alt": "The Bookshelf API's 10 operations with method filter, beside Add a book, POST /books, For agent button and its request body.",
+    "tagline": "API specs in Orca: agent briefs, diff and offline check.",
     "chips": [
       "OpenAPI 3.x",
-      "Swagger 2.0",
-      "AsyncAPI 3",
-      "Arazzo",
-      "Problems"
+      "AsyncAPI",
+      "Agent brief",
+      "Live diff",
+      "JSON check"
     ],
     "chipMain": 0,
     "stage": {
@@ -43,12 +43,129 @@
   },
   "screenshots": [
     {
-      "out": "images/shot-1-problems.png",
-      "headline": "Catch spec errors, down to the line",
-      "alt": "A draft spec's 4 errors and 1 warning, each with its line and column, and the source at line 207: a duplicate operationId.",
+      "out": "images/shot-1-agent-brief.png",
+      "headline": "Hand API contracts to your agent",
+      "alt": "Brief for AI agent dialog with Markdown preview for POST /books, TypeScript and curl toggles, Copy Markdown and Save .md.",
+      "stage": {
+        "file": ".orca/listing/samples/bookshelf.openapi.yaml",
+        "theme": "dark",
+        "act": [
+          {
+            "clickText": "Add a book"
+          },
+          {
+            "clickLabel": "Pin for agent brief"
+          },
+          {
+            "clickLabel": "Build a compact Markdown brief for an AI agent"
+          },
+          {
+            "hover": [
+              920,
+              500
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "out": "images/shot-2-diff.png",
+      "headline": "Catch breaking API changes live",
+      "alt": "Contract Diff comparing draft 2.5.0 against bookshelf.openapi.yaml: 2 breaking and 9 compatible changes, with line links.",
       "stage": {
         "file": ".orca/listing/samples/bookshelf-draft.openapi.yaml",
         "theme": "dark",
+        "act": [
+          {
+            "clickLabel": "Compare against the opened version or another spec file"
+          },
+          {
+            "chooseFile": "Compare with file…",
+            "file": ".orca/listing/samples/bookshelf.openapi.yaml"
+          },
+          {
+            "waitForText": "All (11)"
+          },
+          {
+            "wait": 2400
+          },
+          {
+            "hover": [
+              920,
+              500
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "out": "images/shot-3-body-check.png",
+      "headline": "Validate JSON bodies, report bugs",
+      "alt": "Payload check & builder on POST /books: Minimal, Full and Edge builders, 4 contract errors and Copy bug report for agent.",
+      "stage": {
+        "file": ".orca/listing/samples/bookshelf.openapi.yaml",
+        "theme": "dark",
+        "act": [
+          {
+            "clickText": "Add a book"
+          },
+          {
+            "fill": "Payload check & builder",
+            "value": "{\n  \"kind\": \"printed\",\n  \"title\": \"\",\n  \"isbn\": \"invalid-isbn\",\n  \"pages\": 0\n}"
+          },
+          {
+            "wait": 300
+          },
+          {
+            "wheel": [
+              700,
+              300,
+              230
+            ]
+          },
+          {
+            "hover": [
+              920,
+              500
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "out": "images/shot-4-types.png",
+      "headline": "Generate TypeScript and Zod types",
+      "alt": "Types & schemas on Book: generated TypeScript interfaces with transitive refs, Zod tab, Save .ts and Copy code buttons.",
+      "stage": {
+        "file": ".orca/listing/samples/bookshelf.openapi.yaml",
+        "theme": "dark",
+        "act": [
+          {
+            "clickText": "Book"
+          },
+          {
+            "wheel": [
+              700,
+              300,
+              1090
+            ]
+          },
+          {
+            "hover": [
+              920,
+              500
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "out": "images/shot-5-problems.png",
+      "headline": "Lint specs and trace every error",
+      "alt": "Draft spec with 4 errors and 1 warning, sidebar dots, line 207 in source and For agent export. Shown in Orca's light theme.",
+      "stage": {
+        "file": ".orca/listing/samples/bookshelf-draft.openapi.yaml",
+        "theme": "light",
         "act": [
           {
             "clickLabel": "Validation and lint results"
@@ -60,103 +177,6 @@
             "hover": [
               847,
               379
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "out": "images/shot-2-operation.png",
-      "headline": "Every operation, with code samples",
-      "alt": "Add a book's code samples: a curl POST to /v2/books built from the examples, with JavaScript, Python and HTTPie tabs to copy.",
-      "stage": {
-        "file": ".orca/listing/samples/bookshelf.openapi.yaml",
-        "theme": "dark",
-        "act": [
-          {
-            "clickText": "Add a book"
-          },
-          {
-            "wheel": [
-              700,
-              300,
-              2270
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "out": "images/shot-3-schema.png",
-      "headline": "Nested schemas that open on demand",
-      "alt": "The Book schema as a tree, its nested shelf open: each field's type, format, required and read-only flags, and examples.",
-      "stage": {
-        "file": ".orca/listing/samples/bookshelf.openapi.yaml",
-        "theme": "dark",
-        "act": [
-          {
-            "clickText": "Book"
-          },
-          {
-            "clickText": "shelf",
-            "offset": [
-              -10,
-              0
-            ]
-          },
-          {
-            "wheel": [
-              700,
-              300,
-              5
-            ]
-          },
-          {
-            "hover": [
-              700,
-              100
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "out": "images/shot-4-asyncapi.png",
-      "headline": "AsyncAPI events, channels and replies",
-      "alt": "Greenhouse Sensors, AsyncAPI 3.0.0: Open or close the vents sends a Vent command; its Alert reply comes on greenhouse/alerts.",
-      "stage": {
-        "file": ".orca/listing/samples/greenhouse.asyncapi.yaml",
-        "theme": "dark",
-        "act": [
-          {
-            "clickText": "Open or close the vents"
-          },
-          {
-            "wheel": [
-              700,
-              300,
-              146
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "out": "images/shot-5-arazzo.png",
-      "headline": "Arazzo workflows, step by step",
-      "alt": "Borrow a book in 3 steps: findBook, borrow and confirm, each naming the operation it calls. Shown in Orca's light theme.",
-      "stage": {
-        "file": ".orca/listing/samples/borrow-a-book.arazzo.yaml",
-        "theme": "light",
-        "act": [
-          {
-            "clickText": "borrowBook"
-          },
-          {
-            "wheel": [
-              700,
-              300,
-              420
             ]
           }
         ]
