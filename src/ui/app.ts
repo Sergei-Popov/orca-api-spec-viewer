@@ -938,7 +938,7 @@ export class App {
           })
         : null,
       this.problemRows.length > 0 && this.host.saveAs
-        ? button('tool', [svg(icons.save), t.agentSave], t.agentSave, () => {
+        ? button('tool', svg(icons.save), t.agentSave, () => {
             if (!this.analysis) return
             const list = this.visibleProblems.length > 0 ? this.visibleProblems : this.problemRows
             void this.saveFile({ suggestedName: 'api-problems-brief.md', mimeType: 'text/markdown', data: buildProblemsBrief(this.analysis, list) })

@@ -7,6 +7,14 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Updated store cover and screenshots (`images/`) to showcase Agent Briefs, live Contract Diff &
+  Breaking Changes, the offline JSON payload builder/validator, TypeScript/Zod generation, and
+  the refreshed Problems panel.
+- Made the Problems panel save-brief button icon-only so the filter input keeps room on narrower
+  splits.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
